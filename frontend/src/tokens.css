@@ -1,0 +1,294 @@
+/* ═══════════════════════════════════════════════════════════
+   AlgoCheck 设计系统 · Obsidian-Emerald Precision Studio
+   方向：精密验证仪器 × 现代研发工作台
+   层次靠通透微光表面、1px 光学描边、细腻投影与等宽数据排版。
+   ═══════════════════════════════════════════════════════════ */
+
+:root {
+  color-scheme: light;
+
+  /* ── 表面：温润矿石浅灰与瓷白卡片 ── */
+  --bg: #f2f5f4;
+  --bg-accent: radial-gradient(ellipse 68% 44% at 82% -6%, rgb(16 185 129 / 11%), transparent 68%),
+    radial-gradient(ellipse 52% 40% at 14% 12%, rgb(6 182 212 / 7%), transparent 64%);
+  --surface: #ffffff;
+  --surface-2: #f7faf9;
+  --surface-3: #edf2f0;
+  --surface-inset: #e4ece9;
+
+  /* ── 描边 ── */
+  --border: #dfe6e3;
+  --border-strong: #c8d3cf;
+  --border-subtle: #eaf0ed;
+  --specular: inset 0 1px 0 rgb(255 255 255 / 90%);
+
+  /* ── 文字：四级高对比墨色 ── */
+  --ink: #0b1614;
+  --ink-2: #3d4f4b;
+  --ink-3: #5e706b;
+  --ink-4: #8fa09a;
+
+  /* ── 品牌主色：翡翠绿 + 荧光青 ── */
+  --brand: #057a55;
+  --brand-2: #0ea58a;
+  --brand-hover: #046346;
+  --brand-on: #ffffff;
+  --brand-soft: #e5f6ef;
+  --brand-soft-2: #cdeee1;
+  --brand-border: #a3dcc5;
+  --brand-glow: rgb(5 122 85 / 18%);
+  --brand-grad: linear-gradient(135deg, #068960 0%, #057452 55%, #04644d 100%);
+
+  /* ── 语义色 ── */
+  --danger: #c43d2b;
+  --danger-soft: #fef0ee;
+  --danger-border: #f5c6bf;
+  --danger-glow: rgb(196 61 43 / 16%);
+  --warn: #945d0e;
+  --warn-soft: #fef7e7;
+  --warn-border: #efd8a8;
+  --cyan: #088196;
+  --cyan-soft: #e6f7fa;
+  --cyan-border: #b3e2eb;
+
+  /* ── 侧栏：常驻黑曜石深翠导航锚点 ── */
+  --side-bg: #08100f;
+  --side-bg-2: #0f1b19;
+  --side-ink: #e5f2ed;
+  --side-ink-2: #8ea69e;
+  --side-ink-3: #5b736b;
+  --side-hover: rgb(255 255 255 / 6%);
+  --side-active: linear-gradient(90deg, rgb(63 224 168 / 16%), rgb(63 224 168 / 5%));
+  --side-active-ink: #effdf7;
+  --side-border: rgb(148 197 179 / 12%);
+  --side-accent: #3fe0a8;
+
+  /* ── 深色精密仪表盘：协作图、实验图表 ── */
+  --deep-bg: #071714;
+  --deep-bg-2: #0b221d;
+  --deep-ink: #ebf8f3;
+  --deep-ink-2: #9bc0b4;
+  --deep-ink-3: #64877c;
+  --deep-border: rgb(95 224 176 / 18%);
+  --deep-accent: #4be8b0;
+  --deep-cyan: #56d7e8;
+
+  /* ── 代码块：深邃编辑器质感 ── */
+  --code-bg: #091110;
+  --code-bar: #0f1a18;
+  --code-ink: #d4e3dc;
+  --code-line-no: #50665e;
+  --code-border: #1b2c28;
+
+  /* ── 字号：清晰光学比例 ── */
+  --text-2xs: 11px;
+  --text-xs: 12px;
+  --text-sm: 13px;
+  --text-base: 14px;
+  --text-md: 15px;
+  --text-lg: 17px;
+  --text-xl: 21px;
+  --text-2xl: 28px;
+  --text-3xl: 36px;
+
+  /* ── 间距 ── */
+  --space-1: 4px;
+  --space-2: 6px;
+  --space-3: 8px;
+  --space-4: 12px;
+  --space-5: 16px;
+  --space-6: 20px;
+  --space-7: 24px;
+  --space-8: 32px;
+  --space-9: 40px;
+
+  /* ── 圆角 ── */
+  --radius-xs: 6px;
+  --radius-sm: 9px;
+  --radius: 14px;
+  --radius-lg: 18px;
+  --radius-xl: 22px;
+  --radius-pill: 999px;
+
+  /* ── 阴影：细腻多层环境光 ── */
+  --shadow-xs: 0 1px 2px rgb(10 26 22 / 5%);
+  --shadow-sm: 0 2px 8px -2px rgb(10 26 22 / 6%), 0 1px 2px rgb(10 26 22 / 4%);
+  --shadow-card: 0 1px 2px rgb(10 26 22 / 4%), 0 10px 28px -14px rgb(10 26 22 / 8%);
+  --shadow: 0 12px 32px -8px rgb(10 26 22 / 12%), 0 2px 6px rgb(10 26 22 / 6%);
+  --shadow-lg: 0 28px 72px -12px rgb(6 20 17 / 32%), 0 4px 16px rgb(6 20 17 / 12%);
+  --shadow-brand: 0 6px 20px -4px rgb(5 122 85 / 38%), 0 1px 2px rgb(5 122 85 / 20%);
+
+  /* ── 字体（无外链阻塞，优先现代系统显示字体 + 等宽编程字体） ── */
+  --font: 'Segoe UI Variable Display', 'SF Pro Display', 'Inter', 'PingFang SC', 'HarmonyOS Sans SC', 'Microsoft YaHei', system-ui, sans-serif;
+  --font-mono: 'JetBrains Mono', 'Cascadia Code', 'Fira Code', ui-monospace, 'SFMono-Regular', Consolas, monospace;
+
+  /* ── 布局 ── */
+  --side-width: 242px;
+  --topbar-height: 60px;
+  --mobile-nav-height: 70px;
+  --content-max: 1480px;
+
+  --focus-ring: 0 0 0 3px rgb(5 122 85 / 18%);
+
+  /* ── 动效 ── */
+  --ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --dur: 190ms;
+}
+
+[data-theme='dark'] {
+  color-scheme: dark;
+
+  --bg: #060b0a;
+  --bg-accent: radial-gradient(ellipse 68% 42% at 84% -6%, rgb(58 224 166 / 12%), transparent 68%),
+    radial-gradient(ellipse 50% 38% at 12% 14%, rgb(56 189 248 / 7%), transparent 64%);
+  --surface: #0d1514;
+  --surface-2: #111c1a;
+  --surface-3: #172421;
+  --surface-inset: #070d0c;
+
+  --border: rgb(148 197 179 / 12%);
+  --border-strong: rgb(148 197 179 / 22%);
+  --border-subtle: rgb(148 197 179 / 7%);
+  --specular: inset 0 1px 0 rgb(255 255 255 / 5%);
+
+  --ink: #eaf3ef;
+  --ink-2: #a8bbb4;
+  --ink-3: #7f978f;
+  --ink-4: #4d625b;
+
+  --brand: #3fe0a8;
+  --brand-2: #4dd8e8;
+  --brand-hover: #5fedbd;
+  --brand-on: #041d15;
+  --brand-soft: rgb(63 224 168 / 12%);
+  --brand-soft-2: rgb(63 224 168 / 20%);
+  --brand-border: rgb(63 224 168 / 32%);
+  --brand-glow: rgb(63 224 168 / 24%);
+  --brand-grad: linear-gradient(135deg, #4aeeb5 0%, #31cf98 55%, #23b584 100%);
+
+  --danger: #ff8a73;
+  --danger-soft: rgb(255 122 96 / 13%);
+  --danger-border: rgb(255 138 115 / 32%);
+  --danger-glow: rgb(255 138 115 / 22%);
+  --warn: #efc068;
+  --warn-soft: rgb(239 192 104 / 12%);
+  --warn-border: rgb(239 192 104 / 28%);
+  --cyan: #58d5e8;
+  --cyan-soft: rgb(88 213 232 / 12%);
+  --cyan-border: rgb(88 213 232 / 28%);
+
+  --side-bg: #050908;
+  --side-bg-2: #0c1513;
+  --side-ink: #e0eee9;
+  --side-ink-2: #869f96;
+  --side-ink-3: #526860;
+  --side-hover: rgb(255 255 255 / 5%);
+  --side-active: linear-gradient(90deg, rgb(63 224 168 / 16%), rgb(63 224 168 / 4%));
+  --side-active-ink: #eafef5;
+  --side-border: rgb(148 197 179 / 10%);
+  --side-accent: #4be8b0;
+
+  --deep-bg: #071512;
+  --deep-bg-2: #0b201b;
+  --deep-ink: #eaf7f2;
+  --deep-ink-2: #92b6ab;
+  --deep-ink-3: #5f8076;
+  --deep-border: rgb(75 232 176 / 18%);
+  --deep-accent: #4be8b0;
+  --deep-cyan: #56d7e8;
+
+  --code-bg: #060b0a;
+  --code-bar: #0c1413;
+  --code-ink: #d4e3dc;
+  --code-line-no: #4c625a;
+  --code-border: rgb(148 197 179 / 12%);
+
+  --shadow-xs: 0 1px 2px rgb(0 0 0 / 35%);
+  --shadow-sm: 0 4px 12px -2px rgb(0 0 0 / 40%);
+  --shadow-card: 0 1px 2px rgb(0 0 0 / 30%), 0 14px 32px -12px rgb(0 0 0 / 48%);
+  --shadow: 0 14px 36px -8px rgb(0 0 0 / 55%);
+  --shadow-lg: 0 32px 76px -12px rgb(0 0 0 / 72%);
+  --shadow-brand: 0 8px 24px -4px rgb(63 224 168 / 28%), 0 1px 2px rgb(0 0 0 / 40%);
+
+  --focus-ring: 0 0 0 3px rgb(63 224 168 / 24%);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) {
+    color-scheme: dark;
+
+    --bg: #060b0a;
+    --bg-accent: radial-gradient(ellipse 68% 42% at 84% -6%, rgb(58 224 166 / 12%), transparent 68%),
+      radial-gradient(ellipse 50% 38% at 12% 14%, rgb(56 189 248 / 7%), transparent 64%);
+    --surface: #0d1514;
+    --surface-2: #111c1a;
+    --surface-3: #172421;
+    --surface-inset: #070d0c;
+
+    --border: rgb(148 197 179 / 12%);
+    --border-strong: rgb(148 197 179 / 22%);
+    --border-subtle: rgb(148 197 179 / 7%);
+    --specular: inset 0 1px 0 rgb(255 255 255 / 5%);
+
+    --ink: #eaf3ef;
+    --ink-2: #a8bbb4;
+    --ink-3: #7f978f;
+    --ink-4: #4d625b;
+
+    --brand: #3fe0a8;
+    --brand-2: #4dd8e8;
+    --brand-hover: #5fedbd;
+    --brand-on: #041d15;
+    --brand-soft: rgb(63 224 168 / 12%);
+    --brand-soft-2: rgb(63 224 168 / 20%);
+    --brand-border: rgb(63 224 168 / 32%);
+    --brand-glow: rgb(63 224 168 / 24%);
+    --brand-grad: linear-gradient(135deg, #4aeeb5 0%, #31cf98 55%, #23b584 100%);
+
+    --danger: #ff8a73;
+    --danger-soft: rgb(255 122 96 / 13%);
+    --danger-border: rgb(255 138 115 / 32%);
+    --danger-glow: rgb(255 138 115 / 22%);
+    --warn: #efc068;
+    --warn-soft: rgb(239 192 104 / 12%);
+    --warn-border: rgb(239 192 104 / 28%);
+    --cyan: #58d5e8;
+    --cyan-soft: rgb(88 213 232 / 12%);
+    --cyan-border: rgb(88 213 232 / 28%);
+
+    --side-bg: #050908;
+    --side-bg-2: #0c1513;
+    --side-ink: #e0eee9;
+    --side-ink-2: #869f96;
+    --side-ink-3: #526860;
+    --side-hover: rgb(255 255 255 / 5%);
+    --side-active: linear-gradient(90deg, rgb(63 224 168 / 16%), rgb(63 224 168 / 4%));
+    --side-active-ink: #eafef5;
+    --side-border: rgb(148 197 179 / 10%);
+    --side-accent: #4be8b0;
+
+    --deep-bg: #071512;
+    --deep-bg-2: #0b201b;
+    --deep-ink: #eaf7f2;
+    --deep-ink-2: #92b6ab;
+    --deep-ink-3: #5f8076;
+    --deep-border: rgb(75 232 176 / 18%);
+    --deep-accent: #4be8b0;
+    --deep-cyan: #56d7e8;
+
+    --code-bg: #060b0a;
+    --code-bar: #0c1413;
+    --code-ink: #d4e3dc;
+    --code-line-no: #4c625a;
+    --code-border: rgb(148 197 179 / 12%);
+
+    --shadow-xs: 0 1px 2px rgb(0 0 0 / 35%);
+    --shadow-sm: 0 4px 12px -2px rgb(0 0 0 / 40%);
+    --shadow-card: 0 1px 2px rgb(0 0 0 / 30%), 0 14px 32px -12px rgb(0 0 0 / 48%);
+    --shadow: 0 14px 36px -8px rgb(0 0 0 / 55%);
+    --shadow-lg: 0 32px 76px -12px rgb(0 0 0 / 72%);
+    --shadow-brand: 0 8px 24px -4px rgb(63 224 168 / 28%), 0 1px 2px rgb(0 0 0 / 40%);
+
+    --focus-ring: 0 0 0 3px rgb(63 224 168 / 24%);
+  }
+}

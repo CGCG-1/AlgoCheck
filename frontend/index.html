@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1.0" />
+    <meta name="theme-color" content="#102b2c" />
+    <meta name="description" content="AlgoCheck 算法验证工作台：对拍、变形测试与反例缩减" />
+    <title>AlgoCheck · 算法验证工作台</title>
+    <!-- 后端只挂载 /assets，根路径的 favicon 会 404，这里直接内联 -->
+    <link
+      rel="icon"
+      type="image/svg+xml"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 48 48'%3E%3Crect width='48' height='48' rx='14' fill='%23102b2c'/%3E%3Cpath d='m15 22-6 6 6 6m18-20 6 6-6 6M20 25l4 4 8-12' fill='none' stroke='%238ce6bc' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E"
+    />
+    <script>
+      // 在首帧之前确定主题，避免浅色/深色闪烁
+      try {
+        var t = localStorage.getItem('algocheck-theme')
+        if (t === 'light' || t === 'dark') document.documentElement.dataset.theme = t
+      } catch (e) {}
+    </script>
+  </head>
+  <body>
+    <div id="app"></div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
