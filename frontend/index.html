@@ -3,20 +3,20 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1.0" />
-    <meta name="theme-color" content="#102b2c" />
+    <meta name="theme-color" content="#f4f6fb" />
     <meta name="description" content="AlgoCheck 算法验证工作台：对拍、变形测试与反例缩减" />
     <title>AlgoCheck · 算法验证工作台</title>
     <!-- 后端只挂载 /assets，根路径的 favicon 会 404，这里直接内联 -->
     <link
       rel="icon"
       type="image/svg+xml"
-      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 48 48'%3E%3Crect width='48' height='48' rx='14' fill='%23102b2c'/%3E%3Cpath d='m15 22-6 6 6 6m18-20 6 6-6 6M20 25l4 4 8-12' fill='none' stroke='%238ce6bc' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E"
+      href="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2036%2036%22%20width%3D%2234%22%20height%3D%2234%22%20%3E%20%3Cdefs%3E%3ClinearGradient%20id%3D%22fold%22%20x2%3D%220.85%22%20y2%3D%221%22%3E%3Cstop%20stop-color%3D%22%2382acff%22%2F%3E%3Cstop%20offset%3D%221%22%20stop-color%3D%22%232451c8%22%2F%3E%3C%2FlinearGradient%3E%3C%2Fdefs%3E%20%3Cpath%20d%3D%22M2%2027%2014%205a4.6%204.6%200%200%201%208%200l12%2022c1.3%202.4-.2%204.5-2.8%204.5h-6l-7.1-13.4-7.2%2013.4H4.8c-2.6%200-4.1-2.1-2.8-4.5%22%20fill%3D%22url(%23fold)%22%2F%3E%20%3Cpath%20d%3D%22m14%205%2011.2%2026.5h6c2.6%200%204.1-2.1%202.8-4.5L22%205a4.6%204.6%200%200%200-8%200%22%20fill%3D%22%232d59d6%22%2F%3E%20%3Cpath%20d%3D%22m13.6%2026%204.4%204.5L28.8%2018%22%20fill%3D%22none%22%20stroke%3D%22%23fff%22%20stroke-width%3D%225%22%20stroke-linejoin%3D%22round%22%2F%3E%20%3Cpath%20d%3D%22m14.5%2027%203.5%203.5%2011-12%22%20fill%3D%22none%22%20stroke%3D%22%23819df5%22%20stroke-width%3D%223.4%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%2F%3E%20%3C%2Fsvg%3E"
     />
     <script>
       // 在首帧之前确定主题，避免浅色/深色闪烁
       try {
         var t = localStorage.getItem('algocheck-theme')
-        if (t === 'light' || t === 'dark') document.documentElement.dataset.theme = t
+        document.documentElement.dataset.theme = t === 'light' || t === 'dark' ? t : matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'
       } catch (e) {}
     </script>
   </head>

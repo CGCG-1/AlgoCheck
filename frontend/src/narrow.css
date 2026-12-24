@@ -1,0 +1,179 @@
+/* 小窗口中让题面和代码分别滚动，切换解法时保留题面的阅读位置。 */
+.statement-ref,
+.modal-body .editor-wrap {
+  display: none;
+}
+
+@media (max-width: 1220px) {
+  .statement-ref {
+    display: block;
+    margin: 10px 0;
+    color: var(--ink-2);
+    background: var(--surface-2);
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--border-subtle);
+  }
+  .statement-ref summary {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    min-height: 42px;
+    padding: 8px 12px;
+    color: var(--brand);
+    font-size: var(--text-sm);
+    font-weight: 560;
+    white-space: nowrap;
+    cursor: pointer;
+  }
+  .statement-ref summary::-webkit-details-marker {
+    display: none;
+  }
+  .statement-ref summary span {
+    flex: 1;
+    margin-left: 4px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    color: var(--ink-3);
+    font-weight: 400;
+  }
+  .statement-ref[open] summary span {
+    visibility: hidden;
+  }
+  .statement-ref[open] summary svg:last-child {
+    transform: rotate(180deg);
+  }
+  .statement-ref > div {
+    border-top: 1px solid var(--border-subtle);
+    padding: 10px 12px;
+    max-height: clamp(96px, 21dvh, 208px);
+    overflow: auto;
+    font-size: var(--text-base);
+    line-height: 1.8;
+    color: var(--ink);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+  .statement-ref > div:focus-visible {
+    outline: 2px solid var(--brand);
+    outline-offset: -2px;
+  }
+  .code-content .segmented {
+    margin-bottom: 10px;
+  }
+  .code-block .wrapped code {
+    min-width: 0;
+    padding-left: 2ch;
+    text-indent: -2ch;
+  }
+  .statement-ref[open] + .code-block .code-scroll {
+    max-height: clamp(144px, 40dvh, 500px);
+  }
+  .modal-body:has(.code-input.expanded) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr) auto;
+    height: min(720px, 90dvh - 64px);
+  }
+  .modal-body > .statement-ref {
+    margin-top: 0;
+  }
+  .modal-body .code-input.expanded {
+    grid-row: 2;
+    height: 100%;
+    resize: none;
+  }
+  .modal-body .code-input.expanded + footer {
+    grid-row: 3;
+  }
+  .modal-body .code-input.expanded.soft-wrap {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+  .modal-body .editor-wrap {
+    display: grid;
+    margin-left: auto;
+    flex-shrink: 0;
+  }
+  .modal-body .editor-wrap[aria-pressed='true'] {
+    background: var(--brand-soft);
+    color: var(--brand);
+  }
+}
+
+@media (max-width: 930px) {
+  .setup-panel #statement,
+  .draft-content > textarea:not([readonly]) {
+    line-height: 1.75;
+    overflow-wrap: anywhere;
+    min-height: clamp(134px, 22dvh, 220px);
+  }
+  .python .editor textarea::placeholder {
+    white-space: pre-wrap;
+  }
+}
+
+@media (max-width: 580px) {
+  .code-content .code-switch button {
+    padding: 9px 3px;
+    white-space: nowrap;
+  }
+  .result-panel :is(.code-content, .diff-content) {
+    padding: 12px 10px;
+  }
+  .modal-body:has(.code-input.expanded) {
+    padding: 12px;
+  }
+  .code-block .code-meta button,
+  .python .zoom {
+    min-width: 38px;
+    min-height: 38px;
+  }
+  .code-block .code-toolbar {
+    padding-block: 3px;
+  }
+}
+
+@media (max-width: 420px) {
+  .modal-body .char-limit {
+    display: none;
+  }
+  .python .editor .code-input {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+}
+
+@media (max-width: 930px) and (pointer: coarse) {
+  .setup-panel #statement,
+  .draft-content > textarea:not([readonly]),
+  .python .editor :is(pre, textarea),
+  .modal-body .code-input.expanded {
+    font-size: 16px;
+  }
+}
+
+/* 手机横屏时，避免上下两个滚动区各只露出一两行。 */
+@media (min-width: 600px) and (max-width: 970px) and (max-height: 540px) {
+  .modal-body:has(.code-input.expanded) {
+    padding: 10px 14px;
+  }
+  :is(.modal-body, .code-content, .diff-content):has(> .statement-ref[open]) {
+    display: grid;
+    grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+    column-gap: 12px;
+  }
+  :is(.modal-body, .code-content, .diff-content):has(> .statement-ref[open])
+    > :is(.segmented, .diff-intro, .muted-note, footer) {
+    grid-column: 1 / -1;
+  }
+  .statement-ref[open] {
+    margin: 0;
+  }
+  .modal-body .statement-ref[open] {
+    grid-row: 2;
+  }
+  .statement-ref[open] > div,
+  .statement-ref[open] + .code-block .code-scroll {
+    max-height: max(80px, 90dvh - 192px);
+  }
+}

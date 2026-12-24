@@ -1,320 +1,370 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
-import { ArrowRight } from 'lucide-vue-next'
+import { computed, ref, watch } from 'vue'
+import { testStage } from './testStage'
+import { CircleCheck, CircleAlert, ChevronRight, Clock3 } from 'lucide-vue-next'
 
 type Row = Record<string, any>
 type Group = { label: string; cases: Row[]; passed: number }
-const props = defineProps<{ rows: Row[] }>()
-defineEmits<{ inspect: [row: Row] }>()
+const props = defineProps<{ rows: Row[]; active?: string }>()
+defineEmits<{ inspect: [row: Row]; stage: [label: string, failedOnly: boolean] }>()
+
+// All stages share a width. Use the measured width for both the layout and arrow-key navigation.
+const tracks = ref<HTMLElement[]>([])
+const maxColumns = ref(56)
+watch(
+  () => tracks.value[0],
+  (track, _, onCleanup) => {
+    if (!track) return
+    const minWidth = matchMedia('(pointer: coarse)').matches ? 14 : 6
+    const observer = new ResizeObserver(([entry]) => {
+      maxColumns.value = Math.max(1, Math.floor(entry.contentRect.width / minWidth))
+    })
+    observer.observe(track)
+    onCleanup(() => observer.disconnect())
+  },
+)
+
 const groups = computed(() => {
   const parts = new Map<string, Group>()
   for (const row of props.rows) {
-    const label =
-      row.phase === '独立复检' ? '独立复检' : row.round ? '修复后 · 第 ' + row.round + ' 轮' : '首轮测试'
+    const label = testStage(row)
     if (!parts.has(label)) parts.set(label, { label, cases: [], passed: 0 })
     const part = parts.get(label)!
     part.cases.push(row)
     if (row.passed) part.passed++
   }
-  return Array.from(parts.values())
+  return Array.from(parts.values(), (g) => ({
+    ...g,
+    missed: g.cases.length - g.passed,
+    firstFailure: Math.max(
+      0,
+      g.cases.findIndex((test) => !test.passed),
+    ),
+    // Keep the last row balanced even when there are hundreds of test cases.
+    columns: Math.ceil(g.cases.length / Math.ceil(g.cases.length / maxColumns.value)),
+  }))
 })
+
 const cursor = ref<{ group: number; index: number } | null>(null)
 const indexes = ref<number[]>([])
-function move(e: KeyboardEvent, group: number, index: number) {
-  const target = e.currentTarget as HTMLElement
+function move(event: KeyboardEvent, group: number, index: number) {
+  const target = event.currentTarget as HTMLElement
   const buttons = target.parentElement!.querySelectorAll('button')
-  const next = { ArrowLeft: index - 1, ArrowRight: index + 1, Home: 0, End: buttons.length - 1 }[e.key]
+  const columns = groups.value[group].columns
+  const destinations: Record<string, number> = {
+    ArrowLeft: index - 1,
+    ArrowRight: index + 1,
+    Home: 0,
+    End: buttons.length - 1,
+  }
+  if (buttons.length > columns) {
+    destinations.ArrowUp = Math.max(0, index - columns)
+    destinations.ArrowDown = Math.min(buttons.length - 1, index + columns)
+  }
+  const next = destinations[event.key]
   if (next == null || !buttons[next]) return
-  e.preventDefault()
-  indexes.value[group] = next
+  event.preventDefault()
   buttons[next].focus()
+}
+function select(group: number, index: number) {
+  indexes.value[group] = index
+  cursor.value = { group, index }
 }
 function hint(row: Row, index: number) {
   return (
-    '#' + (index + 1) + '  ' + (row.relation?.name || row.category) + ' · ' + (row.passed ? '通过' : '失败')
+    '#' + (index + 1) + '  ' + (row.relation?.name || row.category) + ' · ' + (row.passed ? '通过' : '未通过')
   )
-}
-function pct(g: Group) {
-  return g.cases.length ? Math.round((g.passed / g.cases.length) * 100) : 0
 }
 </script>
 
 <template>
-  <div class="timeline panel" v-if="groups.length" aria-label="各轮测试结果">
-    <section v-for="(g, j) in groups" :key="g.label" :class="{ clean: g.passed === g.cases.length }">
-      <span v-if="j" class="step" aria-hidden="true"><ArrowRight :size="14" /></span>
-      <div class="totals">
-        <div class="totals-label">
-          <span>{{ g.label }}</span>
-          <em class="rate-pill" :class="{ ok: g.passed === g.cases.length }">{{ pct(g) }}%</em>
-        </div>
-        <b
-          >{{ g.passed }}<small> / {{ g.cases.length }}</small></b
-        >
-      </div>
-      <div class="track" role="group" :aria-label="g.label" @mouseleave="cursor = null">
+  <div v-if="groups.length" class="timeline panel" role="group" aria-label="各轮测试结果">
+    <div class="stages" :class="{ four: groups.length === 4 }">
+      <section v-for="(g, j) in groups" :key="g.label" :class="{ missed: g.missed }">
         <button
-          v-for="(row, i) in g.cases"
-          :key="i"
-          :tabindex="(indexes[j] || 0) === i ? 0 : -1"
-          :aria-label="hint(row, i)"
-          :class="{ bad: !row.passed }"
-          @mouseenter="cursor = { group: j, index: i }"
-          @focus="cursor = { group: j, index: i }"
-          @blur="cursor = null"
-          @keydown="move($event, j, i)"
-          @click="$emit('inspect', row)"
-        ></button>
-        <span
-          v-if="cursor?.group === j && g.cases[cursor.index]"
-          class="tip"
-          :class="{ bad: !g.cases[cursor.index].passed }"
-          :style="{
-            left: 'clamp(82px,' + ((cursor.index + 0.5) / g.cases.length) * 100 + '%,100% - 82px)',
-          }"
+          class="totals"
+          :aria-label="
+            g.label +
+            (g.missed ? '，查看 ' + g.missed + ' 个未通过用例' : '，查看全部 ' + g.passed + ' 个用例')
+          "
+          @click="$emit('stage', g.label, !!g.missed)"
         >
-          <i></i>{{ hint(g.cases[cursor.index], cursor.index) }}
-        </span>
-      </div>
-    </section>
+          <span class="stage-label">
+            <CircleAlert v-if="g.missed" :size="16" aria-hidden="true" />
+            <Clock3 v-else-if="g.label === active" :size="16" aria-hidden="true" class="in-flight" />
+            <CircleCheck v-else :size="16" aria-hidden="true" />
+            {{ g.label }}
+          </span>
+          <span v-if="g.missed" class="rate">{{ g.missed }} 项未通过</span>
+          <b v-if="g.label === active"><small>已通过 </small>{{ g.passed }}<small> 组</small></b>
+          <b v-else
+            ><span class="sr-only">通过</span>{{ g.passed }}<small> / {{ g.cases.length }}</small></b
+          >
+          <ChevronRight class="go" :size="14" />
+        </button>
+        <div
+          ref="tracks"
+          class="track"
+          role="group"
+          :aria-label="
+            g.label +
+            '，' +
+            (g.missed ? g.missed + ' 项未通过' : g.label === active ? '已通过 ' + g.passed + ' 组' : '全部通过') +
+            '，方向键选择用例，回车查看详情'
+          "
+          :style="{ '--columns': g.columns }"
+          :class="{ dense: g.columns < g.cases.length, crowded: g.cases.length > g.columns * 2 }"
+          @mouseleave="cursor = null"
+        >
+          <button
+            v-for="(row, i) in g.cases"
+            :key="i"
+            :tabindex="(indexes[j] ?? g.firstFailure) === i ? 0 : -1"
+            :aria-label="hint(row, i)"
+            aria-haspopup="dialog"
+            :class="{ bad: !row.passed }"
+            @mouseenter="cursor = { group: j, index: i }"
+            @focus="select(j, i)"
+            @blur="cursor = null"
+            @keydown="move($event, j, i)"
+            @keydown.esc="cursor = null"
+            @click="$emit('inspect', row)"
+          />
+          <span v-if="cursor?.group === j && g.cases[cursor.index]" class="tip" aria-hidden="true">
+            {{ hint(g.cases[cursor.index], cursor.index) }}
+          </span>
+        </div>
+      </section>
+    </div>
   </div>
 </template>
 
 <style scoped>
 .timeline {
-  display: flex;
-  gap: 34px;
   margin: 0 0 20px;
-  padding: 16px 20px;
+  padding: 18px 0;
   overflow: visible;
+  container: timeline / inline-size;
+  font-variant-numeric: tabular-nums;
 }
-
-.timeline section {
-  flex: 1;
-  min-width: 0;
-  position: relative;
-  padding: 12px 15px 11px;
-  background: var(--surface-2);
-  border: 1px solid var(--border-subtle);
-  border-radius: 12px;
-  transition: border-color var(--dur) var(--ease);
-}
-
-.timeline section.clean {
-  border-color: color-mix(in srgb, var(--brand) 22%, var(--border-subtle));
-}
-
-.step {
-  position: absolute;
-  top: 50%;
-  left: -27px;
-  transform: translateY(-50%);
+.stages {
   display: grid;
-  place-items: center;
-  width: 20px;
-  height: 20px;
-  color: var(--ink-3);
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: 50%;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
 }
-
-.totals {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 8px;
-  color: var(--ink-2);
-  font-size: 13px;
+section {
+  padding: 0 clamp(16px, 2.2cqi, 28px);
+  border-inline-start: 1px solid var(--border);
+  container-type: inline-size;
 }
-
-.totals-label {
+section:first-child {
+  border: 0;
+}
+.totals,
+.stage-label {
   display: flex;
   align-items: center;
   gap: 7px;
-  font-weight: 580;
 }
-
-.rate-pill {
-  font-style: normal;
-  font-family: var(--font-mono);
-  font-size: 10.5px;
-  font-weight: 650;
-  padding: 1px 7px;
-  border-radius: var(--radius-pill);
-  color: var(--danger);
-  background: var(--danger-soft);
-  border: 1px solid var(--danger-border);
-}
-
-.rate-pill.ok {
-  color: var(--brand);
-  background: var(--brand-soft);
-  border-color: var(--brand-border);
-}
-
-.totals b {
-  font: 700 20px/1.2 var(--font-mono);
-  font-variant-numeric: tabular-nums;
+.totals {
+  width: 100%;
+  min-height: 30px;
+  margin-bottom: 5px;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.45;
   color: var(--ink);
 }
-
+.go {
+  color: var(--ink-3);
+  transition: transform var(--dur) var(--ease);
+}
+.totals:hover .go {
+  color: var(--brand);
+  transform: translateX(2px);
+}
+.totals:hover .stage-label {
+  color: var(--brand);
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+.stage-label {
+  white-space: nowrap;
+}
+.stage-label svg,
+.rate {
+  color: var(--success);
+}
+.missed .stage-label svg,
+.missed .rate {
+  color: var(--danger);
+}
+.rate {
+  font-size: 12px;
+  white-space: nowrap;
+  font-weight: 540;
+}
+.totals b {
+  margin-left: auto;
+  font-size: 19px;
+  line-height: 1.3;
+  white-space: nowrap;
+}
 .totals small {
   font-size: 13px;
-  font-weight: 450;
   color: var(--ink-3);
+  font-weight: 500;
 }
-
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  clip-path: inset(50%);
+  overflow: hidden;
+}
 .track {
   position: relative;
-  display: flex;
-  margin-top: 8px;
-  padding: 4px 5px;
-  background: var(--surface);
-  border: 1px solid var(--border-subtle);
-  border-radius: 8px;
+  display: grid;
+  grid-template-columns: repeat(var(--columns), minmax(0, 1fr));
+  --height: 24px;
 }
-
+.track.dense {
+  --height: 16px;
+}
+.track.crowded {
+  --height: 13px;
+}
 .track button {
-  flex: 1;
-  display: block;
-  height: 22px;
-  min-width: 0;
-  padding: 3px 0;
-  cursor: pointer;
+  height: var(--height);
   position: relative;
-  color: var(--brand);
-  z-index: 1;
+  padding: 0;
+  color: var(--success);
+  cursor: pointer;
+  min-width: 0;
 }
-
 .track button::after {
   content: '';
-  display: block;
-  inset: 3px 0;
   position: absolute;
-  background: currentColor;
+  inset: 16% min(12%, 1px);
   border-radius: 2px;
-  opacity: 0.78;
-  border-right: 1px solid var(--surface);
+  background: currentColor;
+  opacity: 0.72;
   transition:
-    transform 120ms var(--ease),
-    opacity 120ms var(--ease);
+    transform 130ms,
+    opacity 130ms;
 }
-
-.track button:last-of-type::after {
-  border-right: 0;
-}
-
 .track button.bad {
   color: var(--danger);
 }
-
 .track button.bad::after {
+  inset-block: 5%;
   opacity: 1;
-  top: 1px;
-  bottom: 1px;
 }
-
-.track button:hover::after,
-.track button:focus-visible::after {
-  inset: -1px -1px;
+.track button:is(:hover, :focus-visible) {
+  z-index: 1;
+  outline: 2px solid var(--brand);
+  outline-offset: 1px;
+  border-radius: 2px;
+}
+.track button:is(:hover, :focus-visible)::after {
   opacity: 1;
-  border: none;
-  box-shadow: 0 0 10px currentColor;
 }
-
-.track button:hover,
-.track button:focus-visible {
-  z-index: 2;
-}
-
 .tip {
   position: absolute;
-  bottom: calc(100% + 8px);
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
+  bottom: calc(100% + 34px);
+  left: 50%;
+  width: max-content;
+  max-width: 100%;
+  text-align: center;
   pointer-events: none;
   transform: translateX(-50%);
-  z-index: 6;
-  border-radius: 8px;
-  padding: 6px 11px;
-  background: #0a1715;
-  color: #eaf7f2;
-  border: 1px solid rgb(75 232 176 / 30%);
-  font-family: var(--font-mono);
-  font-size: 11.5px;
-  white-space: nowrap;
-  box-shadow: var(--shadow);
+  z-index: 2;
+  border-radius: 7px;
+  padding: 6px 12px;
+  background: var(--ink);
+  color: var(--surface);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+  box-shadow: var(--shadow-sm);
 }
-
-.tip i {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--deep-accent);
-}
-
-.tip.bad {
-  border-color: rgb(255 138 115 / 38%);
-}
-
-.tip.bad i {
-  background: #ff8a73;
-}
-
-@media (max-width: 1160px) {
-  .timeline {
-    gap: 18px;
-    padding: 14px;
-  }
-
-  .step {
-    display: none;
-  }
-
+@container (width < 295px) {
   .totals {
+    font-size: 13px;
+    gap: 5px;
+  }
+  .totals b {
+    font-size: 17px;
+  }
+  .totals small,
+  .rate {
     font-size: 12px;
   }
-
+}
+@container (width < 256px) {
+  .totals {
+    flex-wrap: wrap;
+    row-gap: 1px;
+  }
+  .go {
+    display: none;
+  }
+  .rate {
+    order: 3;
+    width: 100%;
+    text-align: left;
+    padding-left: 21px;
+  }
+}
+@container timeline (width < 950px) {
+  .stages.four {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-auto-flow: row;
+    gap: 16px 0;
+  }
+  .stages.four section:nth-child(3) {
+    border: 0;
+  }
+}
+@container timeline (width < 690px) {
+  .stages,
+  .stages.four {
+    grid-template-columns: 1fr;
+    grid-auto-flow: row;
+    gap: 14px;
+  }
+  section {
+    display: grid;
+    grid-template-columns: 260px minmax(0, 1fr);
+    align-items: center;
+    gap: 20px;
+    border: 0;
+  }
+  .go {
+    display: none;
+  }
+  .totals {
+    font-size: 13px;
+    margin: 0;
+  }
   .totals b {
     font-size: 17px;
   }
 }
-
-@media (max-width: 860px) {
-  .timeline {
-    display: grid;
-    gap: 8px;
-  }
-
-  .timeline section {
-    display: grid;
-    grid-template-columns: 180px 1fr;
-    align-items: center;
-    gap: 14px;
-  }
-
-  .track {
-    margin-top: 0;
-  }
-}
-
-@media (max-width: 500px) {
-  .timeline {
-    gap: 10px;
-  }
-
-  .timeline section {
+@container timeline (width < 490px) {
+  section {
     display: block;
   }
-
   .totals {
-    margin-bottom: 6px;
+    margin-bottom: 3px;
   }
-
-  .track button {
-    height: 18px;
+  .track {
+    --height: 26px;
+  }
+}
+@media (pointer: coarse) {
+  .track.dense,
+  .track.crowded {
+    --height: 21px;
   }
 }
 </style>

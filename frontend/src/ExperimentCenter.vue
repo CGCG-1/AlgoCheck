@@ -1,14 +1,16 @@
 <script setup lang="ts">
-import { ref, computed, onMounted, onUnmounted } from 'vue'
+import { ref, computed, onMounted, onUnmounted, nextTick } from 'vue'
 import {
   Play,
   Download,
   ChevronRight,
-  ChartNoAxesCombined,
+  ChartColumn,
+  GitCompareArrows,
   ArrowUpRight,
   Check,
   LoaderCircle,
-  Microscope,
+  CircleCheck,
+  Info,
 } from 'lucide-vue-next'
 import RelationProof from './RelationProof.vue'
 import RunComparison from './RunComparison.vue'
@@ -22,6 +24,11 @@ const tasks = [
   ['subarray', '误选空数组', '动态规划'],
   ['unique', '窗口左界回退', '滑动窗口'],
 ]
+const methods = [
+  ['仅样例', '运行题目给出的样例，核对两份程序的输出与样例答案。'],
+  ['加入双解对拍', '增加边界和随机输入，比较两份程序算出的结果。'],
+  ['再加入变形测试', '检查输入变换前后的结果，找出两份程序共同犯的错。'],
+]
 const selected = ref(tasks.map((t) => t[0])),
   seed = ref(42),
   count = ref(20),
@@ -32,6 +39,30 @@ const history = ref<Row[]>([]),
   chosen = ref(-1)
 const running = computed(() => ['queued', 'running'].includes(run.value?.status))
 const done = computed(() => run.value?.status === 'passed')
+const controls = computed(() => new Set(selected.value.map((id) => (id === 'shared' ? 'pairs' : id))).size)
+const changed = computed(() => {
+  const req = run.value?.request
+  return (
+    req &&
+    (req.seed !== seed.value ||
+      req.count !== count.value ||
+      selected.value.length !== req.tasks.length ||
+      selected.value.some((id) => !req.tasks.includes(id)))
+  )
+})
+function restore() {
+  const req = run.value?.request
+  if (!req) return
+  seed.value = req.seed
+  count.value = req.count
+  selected.value = [...req.tasks]
+}
+const chart = ref<HTMLElement>()
+const openedComparison = ref(false)
+function switchView(next: boolean) {
+  if (next) openedComparison.value = true
+  comparing.value = next
+}
 const detail = computed<Row | undefined>(() => {
   if (chosen.value >= 0) return run.value?.rows[chosen.value]
   if (!done.value || chosen.value === -2) return
@@ -41,7 +72,7 @@ function expand(index: number) {
   chosen.value = run.value?.rows[index] === detail.value ? -2 : index
 }
 const proof = computed(() => detail.value?.relations.find((r: Row) => r.relation.violations.length))
-const first = computed(() => detail.value?.differences[0] || detail.value?.sample)
+const first = computed(() => detail.value?.differences[0] ?? detail.value?.sample)
 const finished = computed(() => run.value?.rows.length || 0)
 const gain = computed(() => run.value?.summary[2]?.hits - run.value?.summary[1]?.hits)
 let timer: ReturnType<typeof setTimeout> | undefined,
@@ -65,11 +96,7 @@ async function load(id?: string, refresh = false) {
     const result = await props.api('/experiments/' + encodeURIComponent(id))
     if (token !== stamp) return
     run.value = result
-    if (!refresh) {
-      seed.value = result.request.seed
-      count.value = result.request.count
-      selected.value = [...result.request.tasks]
-    }
+    if (!refresh) restore()
     if (running.value) timer = setTimeout(() => load(id, true), 1200)
   } catch (e: any) {
     if (token === stamp) error.value = e.message
@@ -78,6 +105,8 @@ async function load(id?: string, refresh = false) {
   }
 }
 async function launch() {
+  if (pending.value || running.value || props.busy || !selected.value.length) return
+  const token = ++stamp
   pending.value = true
   error.value = ''
   try {
@@ -85,8 +114,13 @@ async function launch() {
       method: 'POST',
       body: JSON.stringify({ tasks: selected.value, seed: seed.value, count: count.value }),
     })
+    if (token !== stamp) return
     await load(res.id)
+    await nextTick()
+    if (!comparing.value && chart.value && chart.value.getBoundingClientRect().top > window.innerHeight * 0.6)
+      chart.value.scrollIntoView({ block: 'start' })
   } catch (e: any) {
+    if (token !== stamp) return
     error.value = e.message
     pending.value = false
   }
@@ -100,124 +134,218 @@ onUnmounted(() => {
 <template>
   <div class="page-heading">
     <div>
-      <div class="eyebrow"><i></i>ABLATION BENCHMARK</div>
       <h1>实验中心</h1>
-      <p class="page-sub">在完全一致的执行样本上对比「仅样例 → 双解对拍 → 变形测试」的故障检出率与误报率。</p>
+      <p class="page-sub">
+        {{
+          comparing
+            ? '对照已完成任务的测试结果、修复过程和运行开销。'
+            : '比较三种测试方法在同一批程序上的检出率和误报数。'
+        }}
+      </p>
     </div>
-    <button class="secondary-button" :disabled="busy || running || pending" @click="emit('challenge')">
+    <button
+      v-if="!comparing"
+      class="secondary-button"
+      :disabled="busy || running || pending"
+      @click="emit('challenge')"
+    >
       运行变形测试示例 <ArrowUpRight :size="16" />
     </button>
   </div>
-  <div class="segmented compare-tabs">
-    <button :class="{ active: !comparing }" @click="comparing = false">测试方法对比</button>
-    <button :class="{ active: comparing }" @click="comparing = true">历史任务对照</button>
+  <div class="compare-tabs" role="group" aria-label="实验视图">
+    <button :aria-pressed="!comparing" @click="switchView(false)">
+      <ChartColumn :size="16" />测试方法对比
+    </button>
+    <button :aria-pressed="comparing" @click="switchView(true)">
+      <GitCompareArrows :size="16" />历史任务对照
+    </button>
   </div>
-  <RunComparison v-if="comparing" :api="api" />
+  <RunComparison v-if="openedComparison" v-show="comparing" :api="api" />
   <div v-show="!comparing" class="lab">
     <form class="panel config" @submit.prevent="launch">
-      <h2><span class="head-badge"><Microscope :size="15" /></span>选择错误类型</h2>
-      <p>每道题会另跑一份正确代码，用于检验误报。</p>
-      <fieldset :disabled="pending || running">
-        <label
-          v-for="[id, title, tag] in tasks"
-          :key="id"
-          class="choice"
-          :class="{ on: selected.includes(id) }"
-        >
-          <input type="checkbox" v-model="selected" :value="id" /><b>{{ title }}</b
-          ><small>{{ tag }}</small>
-        </label>
+      <fieldset :disabled="pending || running" aria-label="实验设置">
+        <div class="row">
+          <h2>选择错误类型</h2>
+          <button
+            class="text-link"
+            type="button"
+            @click="selected = selected.length === tasks.length ? [] : tasks.map((t) => t[0])"
+          >
+            {{ selected.length === tasks.length ? '清空' : '全选' }}
+          </button>
+        </div>
+        <p>使用内置程序，无需调用模型。</p>
+        <div class="choices">
+          <label
+            v-for="[id, title, tag] in tasks"
+            :key="id"
+            class="choice"
+            :class="{ on: selected.includes(id) }"
+          >
+            <input type="checkbox" v-model="selected" :value="id" />{{ title }}<small>{{ tag }}</small>
+          </label>
+        </div>
         <div class="fields">
           <label
             >随机种子<input type="number" v-model.number="seed" required min="0" max="2147483647"
           /></label>
           <label>每题用例数<input type="number" v-model.number="count" required min="10" max="60" /></label>
         </div>
-        <button class="primary-button full" :disabled="!selected.length || busy || running || pending">
-          <LoaderCircle class="spin" v-if="running || pending" :size="16" /><Play v-else :size="16" />{{
-            running ? '实验运行中' : '运行对比实验'
+        <p class="selection" aria-live="polite">
+          {{
+            selected.length
+              ? '共 ' + selected.length + ' 组错误程序，' + controls + ' 组正确对照'
+              : '至少选择一种错误类型'
           }}
+        </p>
+        <button class="primary-button full" :disabled="!selected.length || busy || running || pending">
+          <LoaderCircle class="spin" v-if="running || pending" :size="16" /><Play v-else :size="16" />
+          {{ running ? '实验运行中' : '运行对比实验' }}
         </button>
       </fieldset>
-      <p v-if="busy">工作台任务结束后就可以开始实验。</p>
+      <p v-if="busy">工作台任务结束后即可开始实验。</p>
       <div v-if="history.length" class="saved">
         <label
-          >实验记录<select
-            :disabled="pending"
+          >实验记录
+          <select
+            :disabled="pending || running"
             :value="run?.id"
             @change="load(($event.target as HTMLSelectElement).value)"
           >
             <option v-for="item in history" :value="item.id" :key="item.id">
               {{ new Date(item.created_at).toLocaleString('zh-CN', { hour12: false }) }} ·
-              {{ item.request.tasks.length }} 个故障
+              {{ item.request.tasks.length }} 种错误
             </option>
-          </select></label
-        >
+          </select>
+        </label>
       </div>
     </form>
     <div class="results">
       <div role="alert" v-if="error" class="alert error-alert">
-        {{ error }}<button @click="load()">刷新</button>
+        {{ error }}<button type="button" class="text-link" @click="load()">刷新</button>
       </div>
-      <section class="chart">
-        <div class="chart-head">
-          <h2><span class="chart-icon"><ChartNoAxesCombined :size="16" /></span>故障检出率</h2>
-          <span class="chart-status" :class="{ ok: done }">{{
-            running ? '执行中' : done ? '已完成' : run?.stage || '等待实验'
-          }}</span>
+      <section ref="chart" class="panel chart" aria-labelledby="lab-title">
+        <div class="row chart-head">
+          <h2 id="lab-title">{{ run ? '故障检出率' : '三种检错方法' }}</h2>
+          <span v-if="run" role="status" class="status" :class="{ ok: done }">
+            <CircleCheck v-if="done" :size="15" />
+            {{ running ? '执行中' : done ? '已完成' : run.stage }}
+          </span>
         </div>
-        <div v-if="running" class="progress">
-          {{ run?.stage }} · {{ finished }} / {{ run?.schedule.length }} 组
+        <div v-if="changed" class="notice" role="status">
+          <span>设置已更改，当前显示上次的结果。</span>
+          <button type="button" class="text-link" @click="restore">还原设置</button>
+        </div>
+        <div v-if="running && run" class="progress">
+          <div class="row">
+            <span>{{ run.stage === 'queued' ? '等待执行' : run.stage }}</span
+            >{{ finished }} / {{ run.schedule.length }} 组
+          </div>
+          <progress aria-label="实验进度" :max="run.schedule.length" :value="finished" />
         </div>
         <template v-if="run?.summary.length">
-          <div class="arm" v-for="(arm, i) in run.summary" :key="arm.name">
-            <b>{{ arm.name }}</b>
-            <div class="bar">
-              <i :style="{ width: (arm.hits / arm.faults) * 100 + '%' }" :class="'a' + i"></i>
+          <p>检出率按错误程序统计。正确程序被判为有错，记为一次误报。</p>
+          <div class="arms" role="table" aria-label="三种方法的检出率和误报">
+            <div class="arm head" role="row">
+              <span role="columnheader">测试方法</span>
+              <span role="columnheader">检出率</span>
+              <span role="columnheader">检出</span>
+              <span role="columnheader">误报</span>
             </div>
-            <strong>{{ Math.round((arm.hits / arm.faults) * 100) }}%</strong>
-            <small
-              >检出 {{ arm.hits }}/{{ arm.faults }}　误报
-              {{ arm.controls ? arm.false_alarms + '/' + arm.controls : '待测' }}</small
-            >
+            <div class="arm" v-for="arm in run.summary" :key="arm.name" role="row">
+              <span role="rowheader">{{ arm.name }}</span>
+              <div class="measure" role="cell">
+                <div class="bar"><i :style="{ width: (arm.hits / arm.faults) * 100 + '%' }"></i></div>
+                <strong>{{ Math.round((arm.hits / arm.faults) * 100) }}%</strong>
+              </div>
+              <span role="cell">{{ arm.hits }}/{{ arm.faults }}</span>
+              <span role="cell" :class="{ miss: arm.false_alarms }">{{
+                arm.controls ? arm.false_alarms + '/' + arm.controls : '待测'
+              }}</span>
+            </div>
           </div>
-          <div class="chart-foot">
-            <span class="foot-gain">{{
+          <div class="row chart-foot">
+            <b>{{
               done
                 ? gain
-                  ? '变形测试多找出 ' + gain + ' 个错误'
+                  ? '变形测试额外检出 ' + gain + ' 组错误'
                   : '变形测试没有发现新错误'
                 : '当前批次统计'
-            }}</span>
-            <span class="foot-meta"
-              >种子 {{ run.request.seed }} · 运行 {{ run.executions }} 次
-              {{ done ? ' · ' + run.seconds + ' 秒' : '' }}</span
+            }}</b>
+            <span
+              >种子 {{ run.request.seed }} · 执行 {{ run.executions }} 次{{
+                done ? ' · ' + run.seconds + ' 秒' : ''
+              }}</span
             >
           </div>
         </template>
-        <div v-else class="empty-lab">
-          <ChartNoAxesCombined :size="44" /><b>{{
-            running ? '正在执行第一组程序' : '选好错误类型，点击“运行对比实验”'
-          }}</b
-          ><span>样例检查　→　双解对拍　→　变形测试</span>
+        <div v-else-if="!run" class="methods">
+          <div v-for="([name, desc], i) in methods" class="method" :key="name">
+            <svg
+              viewBox="0 0 108 72"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.8"
+              stroke-linejoin="round"
+              stroke-linecap="round"
+              aria-hidden="true"
+            >
+              <g v-if="i === 0">
+                <rect x="39" y="13" width="43" height="50" rx="5" class="shadow" />
+                <rect x="28" y="7" width="43" height="50" rx="5" class="paper" />
+                <path d="M37 18h14M37 26h24M37 34h19M37 42h8" />
+                <circle cx="69" cy="50" r="13" class="solid" />
+                <path d="m63 50 4 4 8-8" stroke="var(--surface)" />
+              </g>
+              <g v-else-if="i === 1">
+                <rect x="8" y="21" width="28" height="31" rx="5" class="shadow" />
+                <rect x="72" y="21" width="28" height="31" rx="5" class="paper" />
+                <path
+                  d="M16 17Q20 9 28 9H76Q84 9 87 17M80 15l7 2 1-7M89 56Q85 64 77 64H28Q20 64 17 56M24 58l-7-2-1 7"
+                />
+                <path d="M20 32l-5 5 5 5M24 32l5 5-5 5M80 32h12M80 37h12M80 42h7" />
+                <circle cx="54" cy="37" r="11" class="solid" />
+                <path d="M49 34h10M49 40h10" stroke="var(--surface)" />
+              </g>
+              <g v-else>
+                <rect x="20" y="9" width="54" height="18" rx="4" class="paper" />
+                <rect x="20" y="45" width="54" height="18" rx="4" class="shadow" />
+                <path
+                  d="M38 9v18M56 9v18M38 45v18M56 45v18M80 18h4a7 7 0 017 7v22a7 7 0 01-7 7h-4l5-5m-5 5 5 5"
+                />
+                <path d="M29 15v6m15-3h6m12-2 6 5m-6 0 6-5M26 52l6 5m-6 0 6-5m12 3h6m15-3v6" />
+                <circle cx="47" cy="36" r="10" class="solid" />
+                <path d="M42 36h10m-4-4 4 4-4 4" stroke="var(--surface)" />
+              </g>
+            </svg>
+            <div>
+              <h3>{{ name }}</h3>
+              <p>{{ desc }}</p>
+            </div>
+          </div>
+          <div class="key">
+            <Info :size="16" />
+            <p>同一道题共用一组正确程序作为对照。运行后可查看每种方法的检出率、误报数和具体用例。</p>
+          </div>
         </div>
       </section>
       <p v-if="run?.error" class="alert error-alert">{{ run.error }}</p>
       <section class="panel table-card" v-if="finished && run">
-        <div class="table-head">
+        <div class="row table-head">
           <h2>各题结果</h2>
           <div v-if="done">
             <a
               v-for="fmt in ['csv', 'json']"
               :key="fmt"
               :href="'/api/experiments/' + run.id + '/export?fmt=' + fmt"
-              ><Download :size="13" /> {{ fmt.toUpperCase() }}</a
             >
+              <Download :size="13" />{{ fmt.toUpperCase() }}
+            </a>
           </div>
         </div>
-        <p>对拍和变形测试共用 {{ run.summary[1].inputs }} 组输入。点开任意一行查看实际输出证据。</p>
+        <p>对拍和变形测试共用 {{ run.summary[1].inputs }} 组输入。展开查看详情。</p>
         <div class="matrix head">
-          <span>故障与对照</span><span>仅样例</span><span>＋对拍</span><span>＋变形</span>
+          <span>错误与对照</span><span>仅样例</span><span>＋对拍</span><span>＋变形</span>
         </div>
         <template v-for="(row, i) in run.rows" :key="i">
           <button
@@ -227,35 +355,42 @@ onUnmounted(() => {
             :aria-expanded="row === detail"
             @click="expand(Number(i))"
           >
-            <span class="case-name"
-              ><ChevronRight :size="14" /><span
+            <span class="case-name">
+              <ChevronRight :size="14" /><span
                 >{{ row.label }}<small>{{ row.title }}</small></span
-              ></span
-            >
-            <span v-for="(flag, j) in row.flags" :key="j" :class="{ miss: flag === row.control }"
-              ><em class="cell-pill" :class="{ miss: flag === row.control }"
-                ><Check v-if="flag !== row.control" :size="12" />{{
+              >
+            </span>
+            <span v-for="(flag, j) in row.flags" :key="j">
+              <span class="method-name">{{ methods[Number(j)][0] }}</span>
+              <em class="cell-pill" :class="{ miss: flag === row.control, control: row.control && !flag }">
+                <Check v-if="flag !== row.control" :size="13" />{{
                   row.control ? (flag ? '误报' : '通过') : flag ? '检出' : '漏检'
-                }}</em
-              ></span
-            >
+                }}
+              </em>
+            </span>
           </button>
           <div class="explainer" v-if="detail && row === detail">
             <p>
               共 {{ detail.inputs }} 组输入，{{ detail.differences.length }} 组输出不同，{{
                 detail.broken
               }}
-              对未通过变形测试。
+              对输入未通过变形测试。
             </p>
+            <div v-if="detail.differences.length || !proof" class="evidence">
+              <div>
+                <small>{{ detail.differences.length ? '首个分歧' : '样例' }}输入</small>
+                <pre>{{ first.trim() || '（空串）' }}</pre>
+              </div>
+              <div>
+                <small>待检输出</small>
+                <pre>{{ detail.outputs[first].candidate.stdout.trim() }}</pre>
+              </div>
+              <div>
+                <small>参考输出</small>
+                <pre>{{ detail.outputs[first].reference.stdout.trim() }}</pre>
+              </div>
+            </div>
             <RelationProof v-if="proof" :row="proof" />
-            <template v-else>
-              <pre>{{ first.trim() || '（空串）' }}</pre>
-              <p>
-                {{ detail.differences.length ? '首个分歧' : '样例' }} · 待检输出
-                {{ detail.outputs[first].candidate.stdout.trim() }}，参考输出
-                {{ detail.outputs[first].reference.stdout.trim() }}
-              </p></template
-            >
           </div>
         </template>
       </section>
@@ -263,541 +398,552 @@ onUnmounted(() => {
   </div>
 </template>
 <style scoped>
-.compare-tabs {
-  max-width: 340px;
-  margin-bottom: 20px;
-}
-
-.lab {
-  display: grid;
-  grid-template-columns: minmax(295px, 31%) minmax(0, 1fr);
-  gap: 22px;
-  align-items: start;
-}
-
-.lab h2,
-.chart-head,
-.chart-foot,
-.table-head,
+.compare-tabs,
+.row,
 .choice,
-.matrix > span:not(:first-child),
+.key,
+.cell-pill,
+.case-name,
+.status,
+.notice,
+.compare-tabs button,
 .table-head a {
   display: flex;
   align-items: center;
   gap: 8px;
 }
-
-.head-badge {
-  display: grid;
-  place-items: center;
-  width: 28px;
-  height: 28px;
+.compare-tabs {
+  margin-bottom: 22px;
+  gap: 28px;
+  border-bottom: 1px solid var(--border);
+}
+.compare-tabs button {
+  padding: 7px 2px 13px;
+  color: var(--ink-3);
+  font-weight: 550;
+  border-bottom: 2px solid transparent;
+  margin-bottom: -1px;
+}
+.compare-tabs button[aria-pressed='true'],
+.compare-tabs button:hover {
   color: var(--brand);
-  background: var(--brand-soft);
-  border: 1px solid var(--brand-border);
-  border-radius: 8px;
 }
-
-.lab h2 {
-  font-size: var(--text-md);
-  font-weight: 660;
-  letter-spacing: -0.01em;
+.compare-tabs button[aria-pressed='true'] {
+  border-color: currentColor;
 }
-
-.lab p,
-.progress {
-  margin: 10px 0;
-  font-size: var(--text-xs);
-  line-height: 1.75;
-  color: var(--ink-3);
+.lab {
+  display: grid;
+  grid-template-columns: minmax(304px, 31%) minmax(0, 1fr);
+  align-items: start;
+  gap: 22px;
+  font-variant-numeric: tabular-nums;
 }
-
-.config,
-.table-card {
-  padding: 20px 22px;
-}
-
-.config {
-  position: relative;
-}
-
-.config::before {
-  content: '';
-  position: absolute;
-  inset: 0 0 auto 0;
-  height: 3px;
-  background: linear-gradient(90deg, var(--brand), var(--brand-2), transparent);
-}
-
-.config fieldset {
+.results {
   min-width: 0;
-  margin: 16px 0 0;
-  padding: 0;
-  border: none;
+  container-type: inline-size;
 }
-
-.choice {
-  margin-bottom: 8px;
-  padding: 11px 13px;
-  font-size: var(--text-sm);
-  cursor: pointer;
-  background: var(--surface-2);
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  transition:
-    background var(--dur) var(--ease),
-    border-color var(--dur) var(--ease),
-    transform var(--dur) var(--ease);
-}
-
-.choice:hover {
-  border-color: var(--border-strong);
-  transform: translateY(-1px);
-}
-
-.choice.on {
-  background: var(--brand-soft);
-  border-color: var(--brand-border);
-}
-
-.choice input {
-  width: 16px;
-  margin: 0;
-  accent-color: var(--brand);
-}
-
-.choice b {
-  font-weight: 600;
-}
-
-.choice small {
-  margin-left: auto;
-  padding: 1px 7px;
-  font-size: 11px;
-  color: var(--ink-3);
-  background: var(--surface);
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-pill);
-}
-
-.fields {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 12px;
-  margin: 20px 0 16px;
-}
-
-.fields label,
-.saved {
-  font-size: var(--text-xs);
-  font-weight: 600;
-  color: var(--ink-2);
-}
-
-.fields input,
-.saved select {
-  margin-top: 7px;
-}
-
-.saved {
-  margin-top: 16px;
-  padding-top: 16px;
-  border-top: 1px solid var(--border-subtle);
-}
-
-.chart {
-  position: relative;
-  padding: 22px 26px;
-  color: #f2fbf7;
-  background:
-    radial-gradient(ellipse 74% 68% at 88% 0%, rgb(48 134 112 / 48%), transparent 68%),
-    radial-gradient(ellipse 48% 54% at 10% 100%, rgb(86 215 232 / 14%), transparent 65%),
-    linear-gradient(146deg, #061714 0%, #0a2520 55%, #071916 100%);
-  border: 1px solid rgb(75 232 176 / 22%);
-  border-radius: var(--radius-lg);
-  box-shadow:
-    inset 0 1px 0 rgb(255 255 255 / 8%),
-    0 18px 40px -18px rgb(4 22 18 / 50%);
-  overflow: hidden;
-}
-
-.chart::before {
-  content: '';
-  position: absolute;
-  inset: 0;
-  background-image:
-    linear-gradient(rgb(75 232 176 / 5%) 1px, transparent 1px),
-    linear-gradient(90deg, rgb(75 232 176 / 5%) 1px, transparent 1px);
-  background-size: 28px 28px;
-  mask-image: radial-gradient(ellipse 80% 75% at 50% 45%, #000 20%, transparent 82%);
-  pointer-events: none;
-}
-
-.chart::after {
-  content: '';
-  position: absolute;
-  inset: 0 0 auto 0;
-  height: 1px;
-  background: linear-gradient(90deg, transparent 8%, rgb(120 250 202 / 48%) 50%, transparent 92%);
-  pointer-events: none;
-}
-
-.chart > * {
-  position: relative;
-  z-index: 1;
-}
-
-.chart-icon {
-  display: grid;
-  place-items: center;
-  width: 28px;
-  height: 28px;
-  color: var(--deep-accent);
-  background: rgb(75 232 176 / 12%);
-  border: 1px solid rgb(75 232 176 / 26%);
-  border-radius: 8px;
-}
-
-.chart-head,
-.chart-foot,
-.table-head {
+.row {
   justify-content: space-between;
   flex-wrap: wrap;
 }
-
-.chart-status {
-  padding: 3px 10px;
-  font-size: var(--text-xs);
-  font-weight: 560;
-  color: var(--deep-ink-2);
-  background: rgb(255 255 255 / 6%);
-  border: 1px solid rgb(255 255 255 / 12%);
-  border-radius: var(--radius-pill);
+.lab h2 {
+  font-size: 17px;
+  font-weight: 650;
 }
-
-.chart-status.ok {
-  color: var(--deep-accent);
-  background: rgb(75 232 176 / 12%);
-  border-color: rgb(75 232 176 / 30%);
+.lab p {
+  line-height: 1.7;
+  color: var(--ink-3);
+  margin: 6px 0 0;
+  font-size: 13px;
 }
-
-.foot-meta,
-.progress,
-.empty-lab span {
-  font-family: var(--font-mono);
-  font-size: var(--text-xs);
-  color: var(--deep-ink-2);
+.config,
+.chart,
+.table-card {
+  padding: 22px 24px;
 }
-
-.foot-gain {
-  color: var(--deep-accent);
-  font-weight: 620;
+.config fieldset {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
 }
-
-.chart-foot {
-  margin-top: 20px;
-  padding-top: 14px;
-  font-size: var(--text-base);
-  border-top: 1px solid rgb(255 255 255 / 10%);
-}
-
-.empty-lab {
+.choices {
   display: grid;
-  justify-items: center;
-  gap: 16px;
-  padding: 44px 0;
-  font-size: var(--text-sm);
+  gap: 8px;
+  margin: 18px 0 20px;
+}
+.choice {
+  cursor: pointer;
+  padding: 11px 13px;
+  border-radius: 9px;
+  font-size: 14px;
+  gap: 10px;
+  border: 1px solid var(--border);
+  transition:
+    background-color 0.15s,
+    border-color 0.15s;
+}
+.choice input {
+  margin: 0;
+}
+.choice.on {
+  background: color-mix(in srgb, var(--brand-soft) 50%, var(--surface));
+  border-color: var(--brand-border);
+}
+.choice:hover,
+.choice:focus-within {
+  border-color: var(--brand);
+}
+.choice small {
+  margin-left: auto;
+  font-size: 12px;
+  color: var(--ink-3);
+}
+.fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+.fields label,
+.saved label {
+  font-size: 13px;
+  color: var(--ink-2);
+  font-weight: 550;
+}
+.fields input,
+.saved select {
+  margin-top: 8px;
+  font-weight: 400;
+}
+.saved select {
+  text-overflow: ellipsis;
+  font-size: 13px;
+}
+.lab .selection {
+  margin: 18px 0 10px;
+  font-size: 12px;
   text-align: center;
 }
-
+.saved {
+  border-top: 1px solid var(--border);
+  margin-top: 20px;
+  padding-top: 16px;
+}
+.notice,
+.key {
+  align-items: center;
+  padding: 12px 16px;
+  font-size: 13px;
+  border-radius: 9px;
+}
+.key {
+  grid-column: 1 / -1;
+  color: var(--brand);
+  background: var(--surface-2);
+  margin-top: 14px;
+}
+.key p {
+  color: var(--ink-2);
+  margin: 0;
+}
+.key svg,
+.case-name svg {
+  flex-shrink: 0;
+}
+.notice {
+  justify-content: space-between;
+  flex-wrap: wrap;
+  margin: 12px 0;
+  color: var(--warn);
+  background: var(--warn-soft);
+}
+.methods {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px;
+  margin-top: 24px;
+}
+.method {
+  text-align: center;
+}
+.method h3 {
+  font-size: 15px;
+  margin: 20px 0 6px;
+}
+.method p {
+  text-wrap: pretty;
+  margin: 0 auto;
+  max-width: 15em;
+}
+.method svg {
+  color: var(--brand);
+  display: block;
+  width: 100%;
+  height: 132px;
+  padding: 26px 8px;
+  border-radius: 12px;
+  background:
+    radial-gradient(var(--brand-border) 0.95px, transparent 1px) center/14px 14px,
+    color-mix(in srgb, var(--brand-soft) 65%, var(--surface));
+}
+.method:nth-child(2) svg {
+  color: var(--cyan);
+  --brand-soft: var(--cyan-soft);
+  --brand-border: var(--cyan-border);
+}
+.method:nth-child(3) svg {
+  color: var(--warn);
+  --brand-soft: var(--warn-soft);
+  --brand-border: var(--warn-border);
+}
+.paper {
+  fill: var(--surface);
+}
+.shadow {
+  fill: var(--brand-border);
+}
+.solid {
+  fill: currentColor;
+}
+.chart {
+  scroll-margin-top: 76px;
+}
+.status,
+.progress {
+  color: var(--brand);
+  font-size: 13px;
+}
+.status.ok {
+  color: var(--success);
+  gap: 5px;
+}
+.progress {
+  margin-top: 20px;
+}
+.progress progress {
+  height: 9px;
+  margin: 8px 0 0;
+  width: 100%;
+  accent-color: var(--brand);
+}
+.arms {
+  margin: 18px 0 10px;
+}
 .arm {
   display: grid;
-  grid-template-columns: 132px 1fr 58px 160px;
-  gap: 14px;
+  grid-template-columns: 122px minmax(0, 1fr) repeat(2, minmax(40px, 11%));
   align-items: center;
-  margin: 22px 0;
+  gap: 16px;
+  padding: 10px 0;
+  font-size: 14px;
+  font-weight: 500;
+  text-align: center;
 }
-
-.arm strong {
-  font: 700 var(--text-xl) var(--font-mono);
-  font-variant-numeric: tabular-nums;
+.arm > :first-child,
+.arm > :nth-child(2) {
+  text-align: left;
+}
+.arm.head {
+  color: var(--ink-3);
+  font-size: 12px;
+  padding: 0 0 6px;
+}
+.measure {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 56px;
+  gap: 8px;
+  align-items: center;
+}
+.measure strong {
+  font-size: 18px;
   text-align: right;
-  color: #f4fdf9;
+  font-weight: 650;
 }
-
-.arm b {
-  font-size: var(--text-sm);
-  font-weight: 560;
-  color: var(--deep-ink);
-}
-
-.arm small {
-  font-family: var(--font-mono);
-  font-size: var(--text-xs);
-  font-variant-numeric: tabular-nums;
-  text-align: right;
-  color: var(--deep-ink-2);
-}
-
 .bar {
-  height: 12px;
-  background: rgb(255 255 255 / 8%);
-  border: 1px solid rgb(255 255 255 / 7%);
-  border-radius: var(--radius-pill);
-  overflow: hidden;
+  background: var(--surface-3);
+  height: 14px;
+  border-radius: 4px;
 }
-
 .bar i {
   display: block;
   height: 100%;
-  background: linear-gradient(90deg, #6b88a8, #95b5d4);
-  border-radius: var(--radius-pill);
-  transform-origin: left;
-  transition: width 0.55s var(--ease);
-  animation: reveal 0.45s var(--ease);
+  border-radius: inherit;
+  background: var(--brand);
+  transition: width 0.4s var(--ease);
 }
-
-.bar .a1 {
-  background: linear-gradient(90deg, #1ea884, #4ce0b3);
-  box-shadow: 0 0 12px rgb(76 224 179 / 40%);
+.arm:nth-child(2) i {
+  background: color-mix(in srgb, var(--brand) 42%, var(--surface));
 }
-
-.bar .a2 {
-  background: linear-gradient(90deg, #45e2ae, #9ef7a8);
-  box-shadow: 0 0 16px rgb(120 245 170 / 50%);
+.arm:nth-child(3) i {
+  background: color-mix(in srgb, var(--brand) 72%, var(--surface));
 }
-
-@keyframes reveal {
-  from {
-    transform: scaleX(0);
-  }
+.chart-foot {
+  margin-top: 16px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border);
+  font-size: 12px;
+  color: var(--ink-3);
 }
-
+.chart-foot b {
+  color: var(--ink-2);
+  font-size: 13px;
+  font-weight: 600;
+}
 .table-card {
-  margin-top: 20px;
+  margin-top: 18px;
 }
-
 .table-head a {
   display: inline-flex;
+  gap: 5px;
   margin-left: 6px;
-  padding: 6px 11px;
-  font-family: var(--font-mono);
-  font-size: var(--text-xs);
-  font-weight: 600;
+  padding: 5px 9px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  font-size: 12px;
+  font-weight: 550;
   color: var(--ink-2);
-  background: var(--surface-2);
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius-sm);
-  transition:
-    background var(--dur) var(--ease),
-    border-color var(--dur) var(--ease),
-    color var(--dur) var(--ease);
 }
-
 .table-head a:hover {
-  color: var(--brand);
   background: var(--brand-soft);
-  border-color: var(--brand-border);
+  color: var(--brand);
 }
-
 .matrix {
   display: grid;
-  grid-template-columns: 1.6fr repeat(3, minmax(0, 1fr));
-  width: 100%;
-  padding: 11px 12px;
-  font-size: var(--text-sm);
-  text-align: left;
-  border-bottom: 1px solid var(--border-subtle);
-  transition: background 140ms var(--ease);
-}
-
-.matrix > span:not(:first-child) {
-  justify-content: center;
-  gap: 4px;
-  font-weight: 580;
-  color: var(--brand);
-}
-
-.cell-pill {
-  display: inline-flex;
   align-items: center;
+  grid-template-columns: minmax(0, 1.7fr) repeat(3, minmax(0, 1fr));
+  width: 100%;
+  padding: 10px;
+  font-size: 13px;
+  text-align: left;
+}
+.matrix > span:not(:first-child) {
+  justify-self: center;
+}
+.method-name {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+.matrix.head {
+  margin-top: 14px;
+  color: var(--ink-3);
+  font-size: 12px;
+  background: var(--surface-2);
+  border-radius: 7px;
+}
+button.matrix {
+  border-bottom: 1px solid var(--border-subtle);
+}
+button.matrix:last-child {
+  border-bottom: 0;
+}
+.cell-pill {
   gap: 4px;
   font-style: normal;
-  padding: 2px 9px;
+  padding: 3px 9px;
   font-size: 12px;
-  font-weight: 600;
-  color: var(--brand);
-  background: var(--brand-soft);
-  border: 1px solid var(--brand-border);
-  border-radius: var(--radius-pill);
+  font-weight: 550;
+  color: var(--success);
+  background: var(--success-soft);
+  border-radius: 6px;
 }
-
-.cell-pill.miss {
-  color: var(--danger);
-  background: var(--danger-soft);
-  border-color: var(--danger-border);
-}
-
-.matrix.head,
-.matrix.head > span {
-  font-family: var(--font-mono);
-  font-size: var(--text-2xs);
-  font-weight: 600;
-  letter-spacing: 0.04em;
+.cell-pill.control {
   color: var(--ink-3);
-  background: var(--surface-2);
+  background: transparent;
 }
-
-.matrix.head > span:not(:first-child) {
-  justify-content: center;
-}
-
-.matrix > span.miss {
+.miss {
   color: var(--danger);
 }
-
+.cell-pill.miss {
+  background: var(--danger-soft);
+  padding-inline: 17px;
+}
 .matrix small {
   display: block;
   margin-top: 2px;
-  font-size: var(--text-2xs);
   color: var(--ink-3);
+  font-size: 12px;
+  font-weight: 400;
 }
-
 .matrix[aria-pressed='true'],
 button.matrix:hover {
-  background: color-mix(in srgb, var(--brand-soft) 55%, var(--surface-2));
-  box-shadow: inset 3px 0 var(--brand);
+  background: color-mix(in srgb, var(--brand-soft) 65%, var(--surface));
 }
-
 .case-name {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  font-weight: 560;
+  gap: 6px;
+  font-weight: 550;
 }
-
 .case-name svg {
-  transition: transform 0.18s var(--ease);
+  transition: transform 0.15s;
   color: var(--ink-3);
 }
-
 .matrix[aria-expanded='true'] .case-name svg {
   transform: rotate(90deg);
   color: var(--brand);
 }
-
 .explainer {
-  margin: 0 0 8px;
-  padding: 16px 18px;
-  font-size: var(--text-sm);
+  margin-bottom: 6px;
+  padding: 16px;
   background: var(--surface-2);
-  border: 1px solid var(--border);
-  border-top: 0;
-  border-radius: 0 0 12px 12px;
+  border-radius: 0 0 10px 10px;
 }
-
 .explainer p {
-  margin: 6px 0;
+  margin: 0 0 10px;
   color: var(--ink-2);
 }
-
-.explainer pre {
-  padding: 11px 13px;
-  font-size: var(--text-sm);
+.evidence {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+.evidence:not(:last-child) {
+  padding-bottom: 12px;
+  margin-bottom: 12px;
+  border-bottom: 1px solid var(--border);
+}
+.evidence > div {
+  min-width: 0;
+}
+.evidence small {
+  color: var(--ink-3);
+}
+.evidence pre {
+  margin: 6px 0 0;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-  color: var(--code-ink);
-  background: var(--code-bg);
-  border: 1px solid var(--code-border);
-  border-radius: 8px;
+  font: 13px/1.6 var(--font-mono);
 }
-
-@media (max-width: 1250px) {
-  .arm {
-    grid-template-columns: 120px 1fr 56px;
-    gap: 4px 12px;
-    margin: 16px 0;
+@media (max-width: 1100px) {
+  .lab {
+    gap: 16px;
   }
-
-  .arm small {
-    grid-column: 2 / -1;
+  .config,
+  .chart,
+  .table-card {
+    padding: 18px;
   }
 }
-
-@media (max-width: 1030px) {
+@media (max-width: 920px) {
   .lab {
     grid-template-columns: minmax(0, 1fr);
   }
-
-  .config fieldset {
-    display: grid;
+  .choices {
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 8px;
-  }
-
-  .choice {
-    margin: 0;
-  }
-
-  .fields,
-  .full {
-    grid-column: 1 / -1;
-  }
-
-  .fields {
-    margin: 10px 0;
   }
 }
-
-@media (max-width: 570px) {
-  .config fieldset {
+@container (max-width: 560px) {
+  .methods {
     grid-template-columns: minmax(0, 1fr);
+    margin-top: 18px;
   }
-
-  .table-card,
-  .chart,
-  .config {
-    padding: 16px 14px;
+  .method {
+    display: flex;
+    align-items: center;
+    text-align: left;
+    gap: 16px;
   }
-
+  .method svg {
+    width: 84px;
+    height: 78px;
+    padding: 10px;
+    flex-shrink: 0;
+  }
+  .method p {
+    max-width: none;
+  }
+  .method h3 {
+    margin: 0 0 4px;
+  }
+  .key {
+    margin-top: 0;
+  }
+  .arm {
+    grid-template-columns: 106px minmax(0, 1fr) repeat(2, 38px);
+    gap: 6px;
+    font-size: 12px;
+  }
+  .measure {
+    grid-template-columns: minmax(0, 1fr) 44px;
+    gap: 4px;
+  }
+  .measure strong {
+    font-size: 15px;
+  }
+  .bar {
+    height: 10px;
+  }
   .matrix {
-    padding: 9px 4px;
-    font-size: var(--text-xs);
+    padding-inline: 3px;
+    font-size: 12px;
   }
-
   .cell-pill {
-    padding: 2px 6px;
-    font-size: 11px;
+    padding-inline: 6px;
   }
-
-  .matrix svg {
+  .cell-pill.miss {
+    padding-inline: 14px;
+  }
+  .explainer {
+    padding: 12px 8px;
+  }
+  .evidence {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .evidence > :first-child {
+    grid-column: 1 / -1;
+  }
+}
+@container (max-width: 430px) {
+  .matrix {
+    grid-template-columns: minmax(0, 1.8fr) repeat(3, minmax(0, 1fr));
+  }
+  .case-name {
+    gap: 2px;
+  }
+  .cell-pill svg {
     display: none;
   }
-
-  .explainer {
-    padding: 12px;
+  .cell-pill,
+  .cell-pill.miss {
+    padding-inline: 6px;
   }
-
+  .matrix small {
+    font-size: 11px;
+  }
   .arm {
-    grid-template-columns: 108px 1fr 50px;
-    gap: 6px;
+    grid-template-columns: 1fr 50px repeat(2, 40px);
+    row-gap: 4px;
   }
-
-  .arm b {
-    font-size: var(--text-xs);
+  .arm:not(.head) {
+    grid-template-rows: auto 7px;
   }
-
-  .arm strong {
-    font-size: var(--text-lg);
+  .arm.head > :nth-child(2) {
+    text-align: right;
   }
-
-  .arm small {
-    grid-column: 1 / -1;
-    text-align: left;
+  .measure {
+    display: contents;
   }
-
-  .chart-foot {
-    font-size: var(--text-sm);
+  .bar {
+    grid-area: 2 / 1 / 3 / -1;
+    height: 7px;
+  }
+}
+@media (max-width: 610px) {
+  .choices {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .config,
+  .chart,
+  .table-card {
+    padding: 16px 14px;
+  }
+  .compare-tabs {
+    gap: 18px;
+    font-size: 13px;
+  }
+  .compare-tabs button {
+    gap: 5px;
   }
 }
 </style>

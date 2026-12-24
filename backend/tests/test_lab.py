@@ -56,6 +56,23 @@ def test_joint_failure_and_holdout(tmp_path):
             assert {r["input"], r["relation"]["source"]}.isdisjoint(fresh)
 
 
+def test_unique_demo_rechecks_reversed_window_after_repair(tmp_path):
+    req = RunRequest(draft_id="demo", problem=fixture_problem("unique"), inject_fault=True,
+                     test_count=10, strategy="dual")
+    job = store.Job("test", {}, tmp_path)
+    run_pipeline(job, req, {"provider": "demo", "preset": "unique"})
+    d = job.snapshot()
+    assert d["status"] == "passed"
+    rows = [r for r in d["tests"] if r.get("relation", {}).get("source") == "aab\n"
+            and r["input"] == "baa\n" and r["relation"]["name"] == "反转顺序"]
+    assert [r["round"] for r in rows] == [0, 1]
+    assert [r["passed"] for r in rows] == [False, True]
+    assert [r["relation"]["violations"] for r in rows] == [["candidate"], []]
+    for r, original in zip(rows, ["3", "2"], strict=True):
+        assert r["relation"]["before"]["candidate"]["stdout"].strip() == original
+        assert r["candidate"]["stdout"].strip() == "2"
+
+
 def test_experiment_api_and_controls(tmp_path, monkeypatch):
     monkeypatch.setattr(experiments, "FOLDER", tmp_path)
     app = FastAPI()

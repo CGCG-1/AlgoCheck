@@ -142,7 +142,9 @@ def run_pipeline(job, request: RunRequest, draft: dict):
         if profile != "off":
             if demo:
                 profile = draft["preset"] if profile == "auto" else profile
-                relations = plan_relations(profile, p, cases)
+                # Reserve a reversal pair for the string example shown in the demo.
+                sources = [{"case": {"s": "aab"}}, *cases] if profile == "unique" else cases
+                relations = plan_relations(profile, p, sources)
             else:
                 relations, audit = checked_relations(profile, p, cases, plan)
                 profile = audit["template"] if relations else "off"

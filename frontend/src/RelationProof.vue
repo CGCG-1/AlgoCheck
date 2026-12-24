@@ -1,235 +1,208 @@
 <script setup lang="ts">
+import { executionLabel } from './programOutput'
 import { computed } from 'vue'
-import { ArrowRight, GitCompareArrows } from 'lucide-vue-next'
+import { ArrowRight, CircleCheck, CircleAlert, CircleHelp } from 'lucide-vue-next'
 type Row = Record<string, any>
 const props = defineProps<{ row: Row }>()
 const rel = computed(() => props.row.relation)
-const roles = [
-  ['candidate', '待检程序'],
-  ['reference', '参考程序'],
-]
 function output(v: Row) {
-  return v.status === 'ok' ? v.stdout.trim() || '空输出' : v.status
+  return v.status === 'ok' ? v.stdout.trim() || '空输出' : executionLabel(v.status)
 }
+const roles = computed(() =>
+  ['candidate', 'reference'].map((key) => {
+    const before = rel.value.before[key],
+      after = props.row[key]
+    const wrong = rel.value.violations.includes(key)
+    const undecided =
+      !wrong &&
+      [before, after].some((run) => {
+        if (run.status !== 'ok') return true
+        const value = run.stdout.trim()
+        const significant = value.replace(/^([+-]?)0*/, '$1').replace(/^\+/, '')
+        return !/^[+-]?\d+$/.test(value) || significant.length > 256
+      })
+    return {
+      key,
+      title: key === 'candidate' ? '待检程序' : '参考程序',
+      before: output(before),
+      after: output(after),
+      wrong,
+      undecided,
+    }
+  }),
+)
 </script>
+
 <template>
   <div class="proof">
-    <div class="law">
-      <span class="law-chip"><GitCompareArrows :size="14" /><b>{{ rel.name }}</b></span>
-      <span>{{ rel.law }}</span>
-    </div>
+    <p class="law">
+      <b>{{ rel.name }}</b
+      >{{ rel.law }}
+    </p>
     <div class="pair">
       <div>
         <small>原始输入</small>
-        <pre>{{ rel.source.trim() || '（空串）' }}</pre>
+        <pre>{{ rel.source.trimEnd() || '（空串）' }}</pre>
       </div>
-      <span class="pair-arrow" aria-hidden="true"><ArrowRight :size="14" /></span>
+      <ArrowRight :size="16" aria-hidden="true" />
       <div>
         <small>变形输入</small>
-        <pre>{{ row.input.trim() || '（空串）' }}</pre>
+        <pre>{{ row.input.trimEnd() || '（空串）' }}</pre>
       </div>
     </div>
     <div class="proof-lines">
       <div
+        v-for="role in roles"
+        :key="role.key"
         class="proof-line"
-        v-for="[key, title] in roles"
-        :key="key"
-        :class="{ wrong: rel.violations.includes(key) }"
+        :class="{ wrong: role.wrong, unknown: role.undecided }"
       >
-        <span>{{ title }}</span>
-        <b>{{ output(rel.before[key]) }}</b>
-        <ArrowRight :size="14" class="delta-arrow" />
-        <b>{{ output(row[key]) }}</b>
-        <strong>{{
-          rel.violations.includes(key)
-            ? '违反关系'
-            : row.failure_kind?.startsWith('relation_') && row.failure_kind !== 'relation_violation'
-              ? '未判定'
-              : '符合关系'
-        }}</strong>
+        <span>{{ role.title }}</span>
+        <div class="outputs">
+          <code>{{ role.before }}</code>
+          <ArrowRight class="delta" :size="15" aria-label="变为" />
+          <code>{{ role.after }}</code>
+        </div>
+        <strong>
+          <CircleAlert v-if="role.wrong" :size="15" />
+          <CircleHelp v-else-if="role.undecided" :size="15" />
+          <CircleCheck v-else :size="15" />
+          {{ role.wrong ? '违反关系' : role.undecided ? '未判定' : '符合关系' }}
+        </strong>
       </div>
     </div>
-    <p v-if="row.failure_kind === 'disagreement'">同一组输入，两份代码算出了不同的答案。</p>
+    <p v-if="row.failure_kind === 'disagreement'" class="warning">同一组输入，两份代码算出了不同的答案。</p>
   </div>
 </template>
 <style scoped>
 .proof {
-  margin: 14px 0 4px;
-  font-size: var(--text-sm);
-  line-height: 1.65;
-}
-
-.law,
-.pair,
-.proof-line {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
-
-.law {
-  flex-wrap: wrap;
-  gap: 6px 10px;
-}
-
-.law-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 2px 10px;
-  font-size: 12px;
-  color: var(--brand);
-  background: var(--brand-soft);
-  border: 1px solid var(--brand-border);
-  border-radius: var(--radius-pill);
-}
-
-.law b {
-  font-weight: 650;
-}
-
-.law > span:last-child {
+  container-type: inline-size;
+  margin: 12px 0 0;
   color: var(--ink-2);
   font-size: 13px;
+  line-height: 1.7;
 }
-
-.pair {
-  margin: 12px 0;
-  color: var(--ink-4);
+.law {
+  margin: 0;
+  overflow-wrap: anywhere;
 }
-
-.pair > div {
-  flex: 1;
-  min-width: 0;
-  padding: 11px 14px;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: 10px;
+.law b {
+  color: var(--ink);
+  margin-right: 10px;
 }
-
-.pair-arrow {
+.pair,
+.outputs {
   display: grid;
-  place-items: center;
-  flex-shrink: 0;
-  width: 26px;
-  height: 26px;
-  color: var(--brand);
-  background: var(--brand-soft);
-  border: 1px solid var(--brand-border);
-  border-radius: 50%;
+  align-items: center;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  gap: 10px;
 }
-
+.pair {
+  margin: 12px 0 6px;
+}
+.pair div {
+  align-self: stretch;
+  padding: 10px 13px;
+  background: var(--surface-2);
+  border-radius: 8px;
+}
 .pair small {
-  font-family: var(--font-mono);
-  font-size: 10.5px;
-  font-weight: 600;
-  letter-spacing: 0.04em;
+  font-size: 12px;
   color: var(--ink-3);
 }
-
 .pair pre {
-  margin: 5px 0 0;
-  font: 550 var(--text-base) / 1.5 var(--font-mono);
+  margin: 4px 0 0;
+  font: 500 14px/1.6 var(--font-mono);
   color: var(--ink);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
-
+.pair svg,
+.delta {
+  color: var(--ink-3);
+}
 .proof-lines {
   display: grid;
-  gap: 6px;
+  gap: 4px;
 }
-
 .proof-line {
+  display: grid;
+  align-items: center;
+  grid-template-columns: 72px minmax(0, 1fr) 72px;
   gap: 8px;
   padding: 9px 12px;
-  background: var(--surface);
-  border: 1px solid var(--border-subtle);
-  border-radius: 10px;
+  border: 1px solid transparent;
+  border-radius: 8px;
 }
-
 .proof-line.wrong {
-  background: color-mix(in srgb, var(--danger-soft) 55%, var(--surface));
+  background: var(--danger-soft);
   border-color: var(--danger-border);
 }
-
 .proof-line span {
-  min-width: 68px;
-  font-size: var(--text-xs);
-  font-weight: 580;
-  color: var(--ink-2);
+  font-weight: 550;
 }
-
-.delta-arrow {
-  color: var(--ink-4);
-}
-
-.proof-line b {
-  flex: 1;
-  min-width: 0;
-  font: 680 var(--text-lg) var(--font-mono);
-  font-variant-numeric: tabular-nums;
+.outputs code {
+  font: 600 15px/1.45 var(--font-mono);
   text-align: center;
   color: var(--ink);
   overflow-wrap: anywhere;
 }
-
 .proof-line strong {
-  min-width: 72px;
-  padding: 2px 9px;
-  font-size: 11.5px;
-  font-weight: 620;
-  text-align: center;
-  color: var(--brand);
-  background: var(--brand-soft);
-  border: 1px solid var(--brand-border);
-  border-radius: var(--radius-pill);
+  display: inline-flex;
+  align-items: center;
+  justify-content: end;
+  gap: 5px;
+  font-size: 12px;
+  font-weight: 550;
+  color: var(--success);
 }
-
-.wrong strong {
-  color: var(--danger);
-  background: var(--danger-soft);
-  border-color: var(--danger-border);
+.unknown strong {
+  color: var(--warn);
 }
-
-.wrong b:last-of-type,
-.proof p {
+.wrong strong,
+.wrong code:last-child,
+.warning {
   color: var(--danger);
 }
-
-.proof p {
-  margin-top: 8px;
-  font-size: var(--text-xs);
-  font-weight: 540;
+.warning {
+  margin: 8px 0 0;
 }
-
-@media (max-width: 520px) {
+@container (width < 460px) {
   .proof-line {
-    gap: 4px;
+    grid-template-columns: 1fr 1fr;
     padding: 8px;
-    font-size: var(--text-xs);
+    gap: 3px;
+    border-color: var(--border-subtle);
   }
-
-  .pair {
-    gap: 5px;
+  .pair,
+  .outputs {
+    gap: 6px;
   }
-
-  .pair > div {
+  .pair div {
     padding: 8px;
   }
-
-  .pair-arrow {
-    width: 20px;
-    height: 20px;
+  .outputs {
+    grid-row: 2;
+    grid-column: 1/-1;
+    margin-inline: -8px;
   }
-
-  .proof-line span,
-  .proof-line strong {
-    min-width: 0;
+  .pair pre,
+  .outputs code {
+    font-size: 13px;
   }
-
-  .proof-line b {
-    font-size: var(--text-md);
+}
+@container (width < 250px) {
+  .pair,
+  .outputs {
+    grid-template-columns: 1fr;
+    justify-items: center;
+  }
+  .pair div {
+    width: 100%;
+  }
+  .pair svg,
+  .delta {
+    transform: rotate(90deg);
   }
 }
 </style>

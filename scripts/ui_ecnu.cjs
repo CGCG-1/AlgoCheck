@@ -91,16 +91,16 @@ async function run(browser, key, parent) {
     draft = await post('jobs/' + parent + '/revise', '修订并复检')
     assert.equal(draft.parent_job_id, parent)
     const original = await get('jobs/' + parent)
-    assert.equal(await config.locator('.code-input').inputValue(), original.candidate)
-    await config.locator('.code-input').fill(bad)
+    assert.equal(await page.locator('.code-input').inputValue(), original.candidate)
+    await page.locator('.code-input').fill(bad)
     await config.getByRole('switch', { name: /自动修复/ }).uncheck()
   } else {
     if (key !== 'pairs') await button('检查已有题目').click()
-    await button('学校模型').click()
+    await button('在线模型').click()
     if (key === 'pairs') await config.locator('input[placeholder*="前缀和"]').fill(statement)
     else {
       await config.locator('textarea').first().fill(statement)
-      if (key === 'subarray') await config.locator('.code-input').fill(bad)
+      if (key === 'subarray') await page.locator('.code-input').fill(bad)
     }
     draft = await post('drafts', key === 'pairs' ? '生成题目' : '解析题面')
   }

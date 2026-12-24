@@ -1,116 +1,260 @@
 <script setup lang="ts">
 import { computed, onUnmounted, ref, watch } from 'vue'
-import {
-  BookOpen,
-  Code2,
-  ShieldCheck,
-  FlaskConical,
-  Shrink,
-  ScanLine,
-  GitCompareArrows,
-  Pause,
-  Play,
-  RotateCcw,
-  Network,
-} from 'lucide-vue-next'
+import { Shrink, GitCompareArrows, Pause, Play, RotateCcw, Network, ArrowRight, X } from 'lucide-vue-next'
+import { agentResult, type Destination } from './agentResult'
+import AgentAvatar from './AgentAvatar.vue'
 type Row = Record<string, any>
-const props = defineProps<{ job?: Row; preset?: string }>()
-const emit = defineEmits<{ progress: [count: number] }>()
-const examples: Record<string, string> = {
-  pairs: '所有数加 2，上限 K 加 4，能配成的数对应该一样多。',
-  subarray: '把数组倒过来，最大连续子数组和应该不变。',
-  unique: '把 a 和 b 互换，最长无重复子串的长度应该不变。',
-}
+const props = defineProps<{
+  job?: Row
+  models?: Record<string, string>
+  example?: string
+  strategy?: string
+  metamorphic?: boolean
+  repair?: boolean
+}>()
+const emit = defineEmits<{
+  progress: [count: number]
+  logs: [agent: string]
+  navigate: [target: Destination]
+}>()
 const nodes = [
   {
     id: 'author',
+    input: '知识点或已有题面',
+    output: '题目、约束和样例',
+    name: 'Author',
     label: '题目审查',
-    kind: 'AGENT',
-    icon: BookOpen,
-    x: 9,
-    y: 45,
-    tip: '先核对题面、输入范围和样例，确保结构化约束明确无歧义。',
+    x: 10,
+    y: 48,
+    tip: '根据知识点出题，也能从已有题面中整理输入格式和数据范围。',
   },
   {
     id: 'solver',
+    input: '题目与数据范围',
+    output: '待检程序',
+    name: 'Solver',
     label: '高效解',
-    kind: 'AGENT',
-    icon: Code2,
-    x: 29,
-    y: 23,
-    tip: '使用提交的程序，或根据冻结题面独立编写目标复杂度解法。',
+    x: 30,
+    y: 24,
+    tip: '编写解法或接收已有代码，再根据诊断意见修改程序。',
   },
   {
     id: 'reference',
+    input: '同一题面',
+    output: '独立的参考程序',
+    name: 'Reference',
     label: '参考解',
-    kind: 'AGENT',
-    icon: ShieldCheck,
-    x: 29,
-    y: 68,
-    tip: '互不见代码，另写一份小规模枚举解法作为交叉参考视角。',
+    x: 30,
+    y: 72,
+    tip: '独立求解同一道题，不读取 Solver 的代码，用小规模数据核对答案。',
   },
   {
     id: 'tester',
+    input: '题目与两份程序',
+    output: '逐组执行结果',
+    name: 'Tester',
     label: '双解对拍',
-    kind: 'TOOL',
-    icon: FlaskConical,
-    x: 49,
-    y: 45,
-    tip: '在边界、定向、枚举与随机输入上执行两份程序，比对输出与样例。',
+    x: 50,
+    y: 48,
+    tip: '根据题目约束设计测试用例，比较两份程序在相同输入下的输出。',
   },
   {
     id: 'relation',
+    input: '原始输入和变换规则',
+    output: '两次输出的对照',
+    name: '变形测试',
     label: '变形测试',
-    kind: 'TOOL',
+    x: 70,
+    y: 24,
     icon: GitCompareArrows,
-    x: 69,
-    y: 23,
-    tip: '例如把数组倒过来，最大连续子数组和应该不变，可捕捉双解同源错误。',
+    tip: '按题意变换输入，检查两次输出之间的关系。违反规则时，保留两组输入和输出供诊断。',
   },
   {
     id: 'shrinker',
+    input: '失败用例',
+    output: '可复现错误的短反例',
+    name: '反例缩减',
     label: '反例缩减',
-    kind: 'TOOL',
+    x: 70,
+    y: 72,
     icon: Shrink,
-    x: 69,
-    y: 68,
-    tip: '在保持输入合法与输出分歧的前提下，逐步将反例缩减至极简规模。',
+    tip: '当两份程序的答案不同时，尝试删减输入，找出仍能让两份答案不同的短反例。',
   },
   {
     id: 'critic',
+    input: '失败用例和程序输出',
+    output: '出错的程序和修改建议',
+    name: 'Critic',
     label: '诊断修复',
-    kind: 'AGENT',
-    icon: ScanLine,
     x: 90,
-    y: 45,
-    tip: '依据反例证据归因到待检程序、参考解或题面规范，修复后全量回归。',
+    y: 48,
+    tip: '分析失败用例，定位出错的程序，交给对应角色修复。',
   },
 ]
 const edges = [
-  ['author', 'solver', 'M9 45 H14 Q19 45 19 35 V33 Q19 23 24 23 H29'],
-  ['author', 'reference', 'M9 45 H14 Q19 45 19 55 V58 Q19 68 24 68 H29'],
-  ['solver', 'tester', 'M29 23 H34 Q39 23 39 33 V35 Q39 45 44 45 H49'],
-  ['reference', 'tester', 'M29 68 H34 Q39 68 39 58 V55 Q39 45 44 45 H49'],
-  ['tester', 'relation', 'M49 45 H54 Q59 45 59 35 V33 Q59 23 64 23 H69'],
-  ['tester', 'shrinker', 'M49 45 H54 Q59 45 59 55 V58 Q59 68 64 68 H69'],
-  ['relation', 'critic', 'M69 23 H74 Q79 23 79 33 V35 Q79 45 84 45 H90'],
-  ['shrinker', 'critic', 'M69 68 H74 Q79 68 79 58 V55 Q79 45 84 45 H90'],
-  ['critic', 'solver', 'M90 45 V83 Q90 94 85 94 H12 Q9 94 9 84 V79 Q9 68 14 68 H20 V23 H29'],
-  ['critic', 'reference', 'M90 45 V83 Q90 94 85 94 H34 Q29 94 29 84 V68'],
+  ['author', 'solver', 'M10 48 C24 48 16 24 30 24'],
+  ['author', 'reference', 'M10 48 C24 48 16 72 30 72'],
+  ['solver', 'tester', 'M30 24 C44 24 36 48 50 48'],
+  ['reference', 'tester', 'M30 72 C44 72 36 48 50 48'],
+  ['tester', 'relation', 'M50 48 C64 48 56 24 70 24'],
+  ['tester', 'shrinker', 'M50 48 C64 48 56 72 70 72'],
+  ['relation', 'shrinker', 'M70 24 C76 35 80 30 80 44 V52 C80 66 76 61 70 72'],
+  ['relation', 'critic', 'M70 24 C84 24 76 48 90 48'],
+  ['shrinker', 'critic', 'M70 72 C84 72 76 48 90 48'],
+  ['tester', 'critic', 'M50 48 C60 48 56 54 66 54 H74 C84 54 80 48 90 48'],
+  ['critic', 'solver', 'M90 48 C90 14 88 3 75 3 H45 C36 3 30 7 30 24'],
+  ['critic', 'reference', 'M90 48 C106 48 104 100 85 100 H50 C36 100 44 72 30 72'],
 ]
+function omitted(id: string) {
+  if (props.job) {
+    if (last(id)) return false
+    if (finished.value) return true
+    if (id === 'relation') return props.job.request?.relation_profile === 'off'
+    if (id === 'shrinker') return props.job.strategy !== 'shrink'
+    return id === 'critic' && props.job.strategy === 'single'
+  }
+  if (id === 'relation') return props.metamorphic === false
+  if (id === 'shrinker') return props.strategy !== 'shrink'
+  if (id === 'critic') return props.strategy === 'single'
+  return false
+}
+function skippedReason(id: string) {
+  const { job } = props
+  const strategy = job?.strategy ?? props.strategy
+  if (id === 'relation') {
+    if (job?.request?.relation_profile === 'off' || (!job && props.metamorphic === false))
+      return '本次未开启变形测试。'
+    if (job?.relation_check?.enabled === false) return job.relation_check.message
+  }
+  if (id === 'shrinker') {
+    if (strategy === 'dual') return '选择了「只对拍」，诊断时保留原始反例。'
+    if (strategy === 'shrink' && job?.metrics) return '本次没有需要缩减的双解分歧。'
+  }
+  if (strategy === 'single' && (id === 'critic' || id === 'shrinker'))
+    return '单 Agent 自查在测试前完成，不进入反例缩减和诊断。'
+  const metrics = job?.metrics
+  if (id === 'critic' && metrics?.initial_total && metrics.initial_passed === metrics.initial_total)
+    return '首轮测试全部通过，无需诊断。'
+  return '本次任务没有执行这一步。'
+}
+
+// Trace each round separately. A relation violation keeps both inputs, while a
+// disagreement found during the same test can itself be selected for reduction.
+const evidenceFlow = computed(() => {
+  const paths = new Set<string>()
+  let latest = ''
+  const job = props.job
+  if (!job) return { paths, latest }
+  let round = job.resumed_rounds ?? 0
+  let reduced = false
+  for (const e of visible.value) {
+    if ((e.agent === 'solver' || e.agent === 'reference') && e.message.includes('次修改已保存')) {
+      round++
+      reduced = false
+    }
+    if (e.agent !== 'critic' && e.agent !== 'shrinker') continue
+    if (reduced && e.agent === 'shrinker') continue
+    const source =
+      (e.agent === 'critic' ? job.repairs?.[round]?.evidence : undefined) ??
+      (job.failure?.round === round ? job.failure : undefined) ??
+      job.tests?.find((t: Row) => t.round === round && t.phase !== '独立复检' && !t.passed)
+    const from = reduced ? 'shrinker' : source?.phase === '变形测试' ? 'relation' : 'tester'
+    latest = from + ':' + e.agent
+    paths.add(latest)
+    if (e.agent === 'shrinker') reduced = true
+  }
+  return { paths, latest }
+})
+const receivesEvidence = (id: string) => id === 'critic' || id === 'shrinker'
+const links = computed(() =>
+  edges.filter(([from, to]) => {
+    if (from === 'critic') {
+      if (!props.job)
+        return (
+          (preview.value ? focus.value : spotlight.value) === 'critic' &&
+          to === 'solver' &&
+          props.repair !== false &&
+          !omitted('critic')
+        )
+      return visible.value.some((e) => e.agent === to && e.message.includes('次修改已保存'))
+    }
+    if (omitted(from) || omitted(to)) return false
+    if (props.job && receivesEvidence(to)) return evidenceFlow.value.paths.has(from + ':' + to)
+    if (from === 'relation' && to === 'shrinker') return false
+    if (props.job && from === 'tester') return !!last(to)
+    if (from === 'tester' && to === 'critic') return omitted('shrinker') && omitted('relation')
+    return true
+  }),
+)
 const events = computed<Row[]>(() => props.job?.events || [])
+const returns = computed(() => links.value.filter(([from]) => from === 'critic'))
 const live = computed(() => ['running', 'queued'].includes(props.job?.status))
 const step = ref(0),
   playing = ref(false),
   speed = ref(1),
   focus = ref('')
+const hovered = ref('')
+const keyboard = ref('')
+const spotlight = computed(() => hovered.value || keyboard.value || focus.value)
+const related = computed(() => {
+  const id = spotlight.value
+  const nearby = new Set([id])
+  for (const [from, to] of links.value) {
+    if (from === id) nearby.add(to)
+    if (to === id) nearby.add(from)
+  }
+  return nearby
+})
+const graph = ref<HTMLElement>()
+function moveFocus(event: KeyboardEvent) {
+  const controls = Array.from(graph.value!.querySelectorAll('button'))
+  const i = controls.indexOf(event.target as HTMLButtonElement)
+  const offset: Record<string, number> = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }
+  if (i < 0 || !offset[event.key]) return
+  event.preventDefault()
+  hovered.value = ''
+  controls[(i + offset[event.key] + controls.length) % controls.length].focus()
+}
+function closeDetail() {
+  if (!focus.value) return
+  const button = graph.value?.querySelector<HTMLButtonElement>('[aria-expanded="true"]')
+  stopPreview()
+  button?.focus({ preventScroll: true })
+}
 const visible = computed(() => events.value.slice(0, step.value))
 watch(step, (count) => emit('progress', count))
+const finished = computed(() => !!props.job && !live.value && step.value === events.value.length)
 const current = computed(() => visible.value.at(-1))
-const active = computed(() => focus.value || current.value?.agent || 'relation')
+const active = computed(() => focus.value || current.value?.agent || '')
 const node = computed(() => nodes.find((n) => n.id === active.value))
 const last = (id: string) => visible.value.filter((e: Row) => e.agent === id).at(-1)
+const criticOnly = computed(() =>
+  props.job
+    ? props.job.request?.auto_repair === false
+    : props.repair === false && props.strategy !== 'single',
+)
+function nodeLabel(n: (typeof nodes)[number]) {
+  return n.id === 'critic' && criticOnly.value ? '错误诊断' : n.label
+}
+function nodeTip(n: (typeof nodes)[number]) {
+  if (omitted(n.id)) return skippedReason(n.id)
+  if (n.id === 'critic' && criticOnly.value) return '分析失败用例并定位错误，保留原代码。'
+  return n.id === 'relation' && props.example ? props.example : n.tip
+}
+const currentModel = computed(() => props.models?.[active.value])
 const event = computed(() => (focus.value ? last(focus.value) : current.value))
+const result = computed(() =>
+  finished.value && focus.value && props.job && event.value && event.value.status !== 'error'
+    ? agentResult(focus.value, props.job)
+    : undefined,
+)
+const detailText = computed(() => {
+  if (!node.value) return ''
+  if (!props.job || omitted(node.value.id)) return nodeTip(node.value)
+  if (result.value) return result.value.text
+  if (event.value) return event.value.message
+  return '当前进度下还没有该步骤的记录。'
+})
 const isAlarm = computed(() => event.value?.status === 'error')
 const progressPct = computed(() =>
   events.value.length > 1 ? ((step.value - 1) / (events.value.length - 1)) * 100 : 100,
@@ -138,7 +282,6 @@ watch(
   () => events.value.length,
   (v) => {
     step.value = v
-    focus.value = ''
   },
   { immediate: true },
 )
@@ -159,7 +302,8 @@ function start() {
 }
 function inspect(id: string) {
   pause()
-  focus.value = focus.value === id ? '' : id
+  focus.value = !preview.value && focus.value === id ? '' : id
+  preview.value = false
 }
 function seek() {
   pause()
@@ -173,58 +317,117 @@ function faster() {
   speed.value = speed.value === 1 ? 2 : speed.value === 2 ? 4 : 1
   if (playing.value) start()
 }
+const preview = ref(false)
+function previewFlow() {
+  if (preview.value) {
+    stopPreview()
+    return
+  }
+  const path = nodes.filter((n) => !omitted(n.id))
+  let i = 0
+  focus.value = path[0].id
+  preview.value = true
+  timer = setInterval(() => {
+    if (++i === path.length) stopPreview()
+    else focus.value = path[i].id
+  }, 3000)
+}
+function stopPreview() {
+  pause()
+  preview.value = false
+  focus.value = ''
+}
+watch([() => props.strategy, () => props.metamorphic, () => props.repair, () => props.example], stopPreview)
 onUnmounted(pause)
 </script>
 <template>
-  <section class="flow-map" :class="{ preview: !job, alarming: isAlarm }">
+  <section
+    @keydown.esc="closeDetail"
+    class="flow-map"
+    aria-label="智能体协作"
+    :class="{ preview: !job, alarming: isAlarm }"
+  >
     <header>
       <strong>
         <span class="head-icon"><Network :size="15" /></span>
-        <span>Agent 协作图</span>
+        <span>智能体协作</span>
       </strong>
-      <span v-if="!job" class="preview-hint">流程预览 · 点击节点</span>
+      <button v-if="!job" class="preview-hint" @click="previewFlow">
+        <Pause v-if="preview" :size="13" /><Play v-else :size="13" />{{ preview ? '停止预览' : '演示流程' }}
+      </button>
       <span v-else-if="live" class="live"><i class="pulse"></i>实时执行</span>
       <div v-else-if="events.length" class="controls">
-        <button @click="faster" aria-label="回放速度">{{ speed }}×</button>
+        <button @click="faster" aria-label="回放速度" :title="'回放速度 · ' + speed + ' 倍'">
+          {{ speed }}×
+        </button>
         <button class="play-btn" @click="playing ? pause() : start()">
-          <Pause v-if="playing" :size="13" /><RotateCcw
-            v-else-if="step === events.length"
+          <Pause v-if="playing" :size="13" /><RotateCcw v-else-if="step === events.length" :size="13" /><Play
+            v-else
             :size="13"
-          /><Play v-else :size="13" />{{
-            playing ? '暂停' : step === events.length ? '回放协作' : '继续播放'
-          }}
+          />{{ playing ? '暂停' : step === events.length ? '回放协作' : '继续播放' }}
         </button>
       </div>
     </header>
-    <div class="graph">
-      <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
-        <g v-for="([from, to, path], index) in edges" :key="index">
+    <div class="graph" ref="graph" @keydown="moveFocus" :class="{ tracing: spotlight }">
+      <svg class="wires" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+        <g
+          v-for="[from, to, path] in links"
+          :key="from + to"
+          :data-from="from"
+          :data-to="to"
+          :class="{ connected: spotlight === from || spotlight === to }"
+        >
           <path :d="path" :class="{ visited: job && last(from) && last(to), back: from === 'critic' }" />
           <path
             v-if="
-              (!job && index !== 9) ||
-              (active === to &&
-                (from !== 'critic' || last('critic')) &&
-                (from !== 'author' || !last('critic')) &&
-                last(from))
+              from !== 'critic' && (!job || live || playing || focus) &&
+              (!job || focus || !receivesEvidence(to) || evidenceFlow.latest === from + ':' + to) &&
+              ((active === to && (!job || last(from))) || (focus === from && !job))
             "
             :d="path"
             class="travel"
-            :class="{ 'travel-alarm': isAlarm && active === to }"
           />
         </g>
       </svg>
+      <span
+        v-for="[, to] in returns"
+        :key="to"
+        class="return-arrow"
+        :class="{ lower: to === 'reference', dimmed: spotlight && spotlight !== 'critic' && spotlight !== to }"
+        aria-hidden="true"
+      />
       <button
         v-for="n in nodes"
         :key="n.id"
-        :aria-pressed="active === n.id"
         :style="{ left: n.x + '%', top: n.y + '%' }"
-        :class="[last(n.id)?.status, { chosen: active === n.id, tool: n.kind === 'TOOL' }]"
+        :aria-expanded="!preview && focus === n.id"
+        :aria-label="nodeLabel(n)"
+        :aria-description="nodeTip(n)"
+        :title="omitted(n.id) ? nodeTip(n) : undefined"
+        @pointerenter="
+          (event) => {
+            if (event.pointerType === 'mouse') hovered = n.id
+          }
+        "
+        @pointerleave="hovered = ''"
+        @focus="
+          (event) => {
+            if ((event.target as HTMLElement).matches(':focus-visible')) keyboard = n.id
+          }
+        "
+        @blur="keyboard = ''"
+        :class="[
+          last(n.id)?.status,
+          { chosen: active === n.id, muted: omitted(n.id), distant: spotlight && !related.has(n.id) },
+        ]"
         @click="inspect(n.id)"
       >
-        <span class="node-dot" aria-hidden="true"></span>
-        <component :is="n.icon" :size="18" />
-        <b>{{ n.label }}</b>
+        <span class="node">
+          <span v-if="n.icon" class="tool"><component :is="n.icon" /></span>
+          <AgentAvatar v-else :role="n.id" class="robot" />
+          <i v-if="last(n.id)" class="dot" />
+        </span>
+        <b>{{ nodeLabel(n) }}</b>
       </button>
     </div>
     <div v-if="!live && markers.length > 1" class="markers">
@@ -232,16 +435,48 @@ onUnmounted(pause)
       <button
         v-for="m in markers"
         :key="m.index"
+        :aria-pressed="step === m.index"
         :class="{ alarm: m.alert, selected: step === m.index }"
         @click="jump(m.index)"
       >
         {{ m.label }}
       </button>
     </div>
-    <div class="caption" :class="{ alarm: isAlarm }">
-      <strong>{{ node?.label || '系统' }}</strong>
-      <span v-if="job">{{ event?.message || '这一步还没有记录' }}</span>
-      <span v-else>{{ node?.id === 'relation' && preset ? examples[preset] : node?.tip }}</span>
+    <div class="caption" aria-live="polite" :class="{ alarm: isAlarm }">
+      <div v-if="node && focus && !preview" class="detail">
+        <div class="detail-title">
+          <strong>{{ node.name }}</strong>
+          <span v-if="currentModel && !omitted(node.id)" class="model">{{ currentModel }}</span>
+          <div v-if="!job && !currentModel && !omitted(node.id)" class="transfer">
+            <span>{{ node.input }}</span
+            ><ArrowRight :size="15" /><span>{{ node.output }}</span>
+          </div>
+          <button v-if="result?.to" class="trace" @click="emit('navigate', result.to)">
+            {{ result.link }} <ArrowRight :size="14" />
+          </button>
+          <button v-if="job && event" class="trace" @click="emit('logs', node.id)">
+            查看日志 <ArrowRight :size="14" />
+          </button>
+          <button class="dismiss" aria-label="收起角色详情" @click="closeDetail"><X :size="16" /></button>
+        </div>
+        <div v-if="!job && currentModel && !omitted(node.id)" class="transfer">
+          <span>{{ node.input }}</span
+          ><ArrowRight :size="15" /><span>{{ node.output }}</span>
+        </div>
+        <p>{{ detailText }}</p>
+      </div>
+      <template v-else>
+        <strong v-if="job || node">{{ job ? (node ? nodeLabel(node) : '系统') : node?.name }}</strong>
+        <span v-if="job">{{ event?.message || '这一步还没有记录' }}</span>
+        <span v-else-if="node"
+          ><template v-if="currentModel && !omitted(node.id)">{{ currentModel }} · </template
+          >{{ nodeTip(node) }}</span
+        >
+        <span v-else class="hint"
+          ><span class="key"><i />智能体</span><span class="key"><i />验证工具</span
+          ><span>点击节点查看分工</span></span
+        >
+      </template>
     </div>
     <div v-if="highlight" class="flash">
       <span class="flash-tag">{{ highlight.relation.name }}</span>
@@ -273,592 +508,524 @@ onUnmounted(pause)
 </template>
 <style scoped>
 .flow-map {
-  container-type: inline-size;
+  isolation: isolate;
   position: relative;
   min-width: 0;
-  margin-bottom: 18px;
-  padding: 18px 22px 16px;
-  color: var(--deep-ink);
-  background:
-    radial-gradient(ellipse 75% 65% at 50% 42%, rgb(34 118 96 / 44%), transparent 70%),
-    radial-gradient(ellipse 46% 52% at 88% 10%, rgb(86 215 232 / 14%), transparent 65%),
-    linear-gradient(148deg, #061714 0%, #09221d 52%, #061411 100%);
-  border: 1px solid rgb(75 232 176 / 22%);
+  container-type: inline-size;
+  padding: 17px 20px 15px;
   border-radius: var(--radius-lg);
-  box-shadow:
-    inset 0 1px 0 rgb(255 255 255 / 8%),
-    0 18px 40px -18px rgb(4 22 18 / 52%);
-  overflow: hidden;
-  transition:
-    border-color 0.35s var(--ease),
-    background 0.35s var(--ease);
+  --wire: #a7b8df;
+  --grid-dot: #97aada60;
+  --canvas: linear-gradient(116deg, #edf4ff, #edf0ff 53%, #eaeefe);
+  --canvas-accent: #e0e5ff;
+  --node-shadow: #42579d3d;
+  --flow-focus: #436ae1;
+  --label: #2f405f;
+  --meta: #536588;
+  --tool: #fbfcff;
+  --tool-border: #c0cfee;
+  --dim: #53658823;
+  color: var(--ink);
+  background: radial-gradient(ellipse 58% 70% at 50% 55%, var(--canvas-accent), transparent), var(--canvas);
+  border: 1px solid var(--dim);
 }
-
-.flow-map.alarming {
-  background:
-    radial-gradient(ellipse 72% 62% at 58% 42%, rgb(168 62 46 / 32%), transparent 70%),
-    radial-gradient(ellipse 46% 52% at 15% 15%, rgb(34 118 96 / 28%), transparent 65%),
-    linear-gradient(148deg, #121011 0%, #171516 52%, #091614 100%);
-  border-color: rgb(255 138 115 / 32%);
+:global([data-theme='dark'] .flow-map) {
+  --wire: #687caa;
+  --grid-dot: #8398c84f;
+  --canvas: linear-gradient(115deg, #19243b, #202943 55%, #20263e);
+  --canvas-accent: #2a3458;
+  --node-shadow: #080d225c;
+  --flow-focus: #aac5ff;
+  --label: #e7ecff;
+  --meta: #b8c6e8;
+  --tool: #344467;
+  --tool-border: #5a6f9f;
+  --dim: #cdd8ff26;
 }
-
-/* 精密坐标网格底纹 */
 .flow-map::before {
   content: '';
   position: absolute;
   inset: 0;
-  background-image:
-    linear-gradient(rgb(75 232 176 / 6%) 1px, transparent 1px),
-    linear-gradient(90deg, rgb(75 232 176 / 6%) 1px, transparent 1px);
-  background-size: 26px 26px;
-  mask-image: radial-gradient(ellipse 78% 72% at 50% 50%, #000 28%, transparent 80%);
+  z-index: -1;
   pointer-events: none;
+  background: radial-gradient(var(--grid-dot) 0.9px, transparent 1px) center / 17px 17px;
+  mask-image: linear-gradient(transparent, #000 24%, #000 68%, transparent 96%);
 }
-
-.flow-map::after {
-  content: '';
-  position: absolute;
-  inset: 0 0 auto 0;
-  height: 1px;
-  background: linear-gradient(90deg, transparent 8%, rgb(120 250 202 / 48%) 50%, transparent 92%);
-  pointer-events: none;
-}
-
-.flow-map.alarming::after {
-  background: linear-gradient(90deg, transparent 8%, rgb(255 148 122 / 52%) 50%, transparent 92%);
-}
-
-.flow-map.preview {
-  margin: 0;
-  padding: 20px 22px 18px;
-}
-
 header,
 header strong,
+header button,
 .controls,
-.controls button,
+.markers,
 .caption,
-.scrub {
-  position: relative;
-  z-index: 1;
+.hint,
+.key,
+.flash,
+.scrub,
+.live {
   display: flex;
   align-items: center;
-  gap: 9px;
 }
-
-header,
-.scrub {
+header {
   justify-content: space-between;
-  font-size: var(--text-xs);
-  color: var(--deep-ink-2);
+  gap: 5px;
 }
-
 header strong {
-  font-size: var(--text-md);
-  font-weight: 660;
-  letter-spacing: -0.012em;
-  color: var(--deep-ink);
+  gap: 10px;
+  font-size: 16px;
+  font-weight: 600;
 }
-
 .head-icon {
   display: grid;
   place-items: center;
-  width: 28px;
-  height: 28px;
-  color: var(--deep-accent);
-  background: rgb(75 232 176 / 12%);
-  border: 1px solid rgb(75 232 176 / 26%);
-  border-radius: 8px;
+  color: var(--brand);
 }
-
-.preview-hint {
-  padding: 3px 10px;
-  font-size: 11px;
-  color: var(--deep-ink-2);
-  background: rgb(255 255 255 / 5%);
-  border: 1px solid rgb(255 255 255 / 10%);
-  border-radius: var(--radius-pill);
+.head-icon svg {
+  width: 18px;
+  height: 18px;
 }
-
+.flow-map button:focus-visible {
+  outline-color: var(--brand);
+}
+header button,
+.markers button {
+  font-size: 12px;
+  color: var(--label);
+  gap: 6px;
+  line-height: 1.35;
+  padding: 7px 10px;
+  background: color-mix(in srgb, var(--tool) 60%, transparent);
+  border: 1px solid transparent;
+  border-radius: 22px;
+}
+header button:hover,
+.markers button:hover,
+.markers .selected {
+  color: var(--brand);
+  background: var(--tool);
+  border-color: var(--tool-border);
+}
+.controls,
 .live {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  padding: 4px 11px;
-  font-weight: 600;
-  color: var(--deep-accent);
-  background: rgb(75 232 176 / 12%);
-  border: 1px solid rgb(75 232 176 / 32%);
-  border-radius: var(--radius-pill);
+  gap: 6px;
+  font-size: 12px;
 }
-
-.pulse {
-  width: 7px;
+.pulse,
+.dot {
   height: 7px;
+  width: 7px;
   border-radius: 50%;
-  background: var(--deep-accent);
-  box-shadow: 0 0 0 0 rgb(75 232 176 / 70%);
-  animation: radar 1.6s ease-out infinite;
+  background: var(--brand);
 }
-
-@keyframes radar {
-  0% {
-    box-shadow: 0 0 0 0 rgb(75 232 176 / 65%);
-  }
-  70% {
-    box-shadow: 0 0 0 7px rgb(75 232 176 / 0%);
-  }
-  100% {
-    box-shadow: 0 0 0 0 rgb(75 232 176 / 0%);
-  }
-}
-
-.controls {
-  gap: 6px;
-}
-
-.controls button {
-  gap: 6px;
-  padding: 6px 11px;
-  font-size: var(--text-xs);
-  font-weight: 580;
-  color: var(--deep-ink);
-  background: rgb(255 255 255 / 6%);
-  border: 1px solid rgb(255 255 255 / 14%);
-  border-radius: var(--radius-sm);
-  transition:
-    background var(--dur) var(--ease),
-    border-color var(--dur) var(--ease),
-    transform var(--dur) var(--ease);
-}
-
-.controls button:hover {
-  background: rgb(255 255 255 / 13%);
-  border-color: rgb(75 232 176 / 40%);
-  transform: translateY(-1px);
-}
-
-.controls .play-btn {
-  color: #042219;
-  background: linear-gradient(180deg, #74f5c7, #45ddaa);
-  border-color: #a8ffe0;
-}
-
-.controls .play-btn:hover {
-  background: linear-gradient(180deg, #8bfad2, #58e7b7);
-  border-color: #d0ffef;
-}
-
 .graph {
   position: relative;
-  z-index: 1;
-  height: 198px;
-  max-width: 1080px;
-  margin: 6px auto 12px;
+  height: clamp(224px, 43cqw, 251px);
+  margin: 6px -6px 11px;
+  --size: clamp(46px, 11.9cqw, 78px);
 }
-
-.preview .graph {
-  height: 238px;
-  margin: 12px auto 10px;
-}
-
-.graph > svg {
+.wires {
+  position: absolute;
+  inset: 0;
   width: 100%;
   height: 100%;
+  overflow: visible;
 }
-
-path {
-  fill: none;
-  stroke: rgb(75 232 176 / 18%);
-  stroke-width: 1.5;
+.wires path {
   vector-effect: non-scaling-stroke;
-  transition: stroke 0.3s var(--ease);
+  fill: none;
+  stroke: var(--wire);
+  stroke-width: 1.5;
+  stroke-linecap: round;
 }
-
-.back {
-  stroke: rgb(75 232 176 / 12%);
-  stroke-dasharray: 2.5 5;
+.wires .visited {
+  stroke: color-mix(in srgb, var(--wire) 54%, var(--flow-focus));
 }
-
-.visited {
-  stroke: rgb(75 232 176 / 54%);
+.wires .back {
+  stroke: color-mix(in srgb, var(--flow-focus) 70%, var(--wire));
 }
-
-.travel {
-  stroke: #b5ffdf;
-  stroke-width: 2;
-  stroke-dasharray: 7 21;
-  filter: drop-shadow(0 0 4px rgb(75 232 176 / 80%));
-  animation: travel 1.15s linear infinite;
+.return-arrow {
+  position: absolute;
+  top: 3%;
+  left: 53%;
+  width: 7px;
+  height: 7px;
+  border: solid var(--flow-focus);
+  border-width: 0 0 2px 2px;
+  transform: translateY(-50%) rotate(45deg);
+  pointer-events: none;
+  transition: opacity .16s;
 }
-
-.travel-alarm {
-  stroke: #ffbfa9;
-  filter: drop-shadow(0 0 5px rgb(255 138 115 / 85%));
+.return-arrow.lower {
+  top: 100%;
+  left: 59%;
 }
-
-@keyframes travel {
+.return-arrow.dimmed {
+  opacity: .22;
+}
+.wires .travel {
+  stroke: var(--flow-focus);
+  stroke-width: 2.5;
+  stroke-dasharray: 6 72;
+  animation: signal 2.2s linear infinite;
+}
+@keyframes signal {
   to {
-    stroke-dashoffset: -56;
+    stroke-dashoffset: -156;
   }
 }
-
+.wires g {
+  transition: opacity 0.16s;
+}
+.tracing .wires g:not(.connected) {
+  opacity: 0.22;
+}
+.wires .connected path:not(.travel) {
+  stroke: var(--flow-focus);
+  stroke-width: 2;
+}
+.graph .distant:not(.chosen) .node {
+  opacity: 0.58;
+}
 .graph button {
   position: absolute;
   transform: translate(-50%, -50%);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 7px;
-  width: 15.8%;
-  max-width: 132px;
-  min-height: 48px;
-  padding: 6px 10px;
-  font-size: var(--text-sm);
-  font-weight: 580;
-  line-height: 1.25;
-  color: var(--deep-ink-2);
-  background: linear-gradient(180deg, rgb(17 44 38 / 92%), rgb(10 29 25 / 95%));
-  border: 1px solid rgb(75 232 176 / 20%);
-  border-radius: 12px;
-  box-shadow:
-    inset 0 1px 0 rgb(255 255 255 / 9%),
-    0 6px 16px -6px rgb(0 0 0 / 50%);
-  transition:
-    background 0.24s var(--ease),
-    border-color 0.24s var(--ease),
-    color 0.24s var(--ease),
-    box-shadow 0.24s var(--ease),
-    transform 0.24s var(--ease);
+  width: 19%;
+  height: var(--size);
+  border-radius: 14px;
+  transition: opacity 0.2s;
 }
-
-.graph button.tool {
-  border-style: dashed;
-  border-color: rgb(86 215 232 / 28%);
-}
-
-.node-dot {
-  position: absolute;
-  top: 6px;
-  right: 6px;
-  width: 5px;
-  height: 5px;
-  border-radius: 50%;
-  background: rgb(255 255 255 / 18%);
-}
-
-.graph button:hover {
-  color: var(--deep-ink);
-  background: linear-gradient(180deg, rgb(24 62 53 / 96%), rgb(14 40 34 / 96%));
-  border-color: rgb(75 232 176 / 52%);
-  transform: translate(-50%, calc(-50% - 1.5px));
-}
-
-.graph button.complete {
-  color: #9bf7d2;
-  background: linear-gradient(180deg, rgb(18 54 45 / 96%), rgb(11 36 30 / 96%));
-  border-color: rgb(75 232 176 / 44%);
-}
-
-.graph button.complete .node-dot {
-  background: var(--deep-accent);
-  box-shadow: 0 0 6px var(--deep-accent);
-}
-
-.graph button.chosen {
-  color: #032219;
-  background: linear-gradient(180deg, #98fbd1 0%, #4ae4ae 100%);
-  border-style: solid;
-  border-color: #d6ffef;
-  box-shadow:
-    inset 0 1px 0 rgb(255 255 255 / 65%),
-    0 0 0 4px rgb(75 232 176 / 18%),
-    0 0 34px rgb(75 232 176 / 38%);
-}
-
-.graph button.chosen .node-dot {
-  background: #043929;
-  box-shadow: none;
-}
-
-.graph button.error {
-  color: #ffd3c4;
-  background: linear-gradient(180deg, rgb(86 38 31 / 96%), rgb(58 24 20 / 96%));
-  border-color: rgb(255 138 115 / 55%);
-}
-
-.graph button.error .node-dot {
-  background: #ff8a73;
-  box-shadow: 0 0 7px #ff8a73;
-}
-
-.graph button.error.chosen {
-  color: #38150d;
-  background: linear-gradient(180deg, #ffcab8 0%, #f78c6f 100%);
-  border-style: solid;
-  border-color: #ffe8e0;
-  box-shadow:
-    inset 0 1px 0 rgb(255 255 255 / 55%),
-    0 0 0 4px rgb(255 138 115 / 22%),
-    0 0 34px rgb(255 138 115 / 38%);
-}
-
-.caption {
-  align-items: baseline;
-  gap: 10px;
-  padding: 11px 14px;
-  font-size: var(--text-sm);
-  line-height: 1.65;
-  color: var(--deep-ink);
-  background: rgb(3 13 11 / 56%);
-  border: 1px solid rgb(255 255 255 / 9%);
-  border-radius: 10px;
-  overflow-wrap: anywhere;
-}
-
-.caption strong {
-  flex-shrink: 0;
-  padding: 1px 8px;
-  font-size: 11.5px;
-  font-weight: 650;
-  color: var(--deep-accent);
-  background: rgb(75 232 176 / 12%);
-  border: 1px solid rgb(75 232 176 / 24%);
-  border-radius: var(--radius-pill);
-}
-
-.caption.alarm {
-  border-color: rgb(255 138 115 / 32%);
-  background: rgb(42 15 12 / 48%);
-}
-
-.caption.alarm strong {
-  color: #ffbfa8;
-  background: rgb(255 138 115 / 16%);
-  border-color: rgb(255 138 115 / 34%);
-}
-
-.markers,
-.flash {
+.node {
+  display: grid;
+  place-items: center;
   position: relative;
-  z-index: 1;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
-  margin: 10px 0;
-  font-size: var(--text-xs);
-  color: var(--deep-ink-2);
-}
-
-.markers > span {
-  margin-right: 2px;
-  font-family: var(--font-mono);
-  font-size: 10.5px;
-  font-weight: 600;
-  letter-spacing: 0.06em;
-  color: var(--deep-ink-3);
-}
-
-.markers button {
-  padding: 4px 11px;
-  font-size: var(--text-xs);
-  font-weight: 540;
-  color: var(--deep-ink-2);
-  background: rgb(255 255 255 / 5%);
-  border: 1px solid rgb(255 255 255 / 12%);
-  border-radius: var(--radius-pill);
+  isolation: isolate;
+  height: 100%;
+  width: var(--size);
+  margin: auto;
   transition:
-    background var(--dur) var(--ease),
-    border-color var(--dur) var(--ease),
-    color var(--dur) var(--ease);
+    transform 0.22s var(--ease),
+    opacity 0.18s;
 }
-
-.markers button:hover {
-  color: var(--deep-ink);
-  background: rgb(255 255 255 / 11%);
-  border-color: rgb(255 255 255 / 26%);
+.node::before {
+  content: '';
+  inset: 12%;
+  border-radius: 50%;
+  position: absolute;
+  z-index: -1;
+  background: var(--canvas-accent);
 }
-
-.markers .alarm,
-.broken {
-  color: #ffba9f;
+.robot {
+  width: 100%;
+  height: 100%;
+  filter: drop-shadow(0 4px 5px var(--node-shadow));
 }
-
-.markers button.alarm {
-  border-color: rgb(255 138 115 / 36%);
-  background: rgb(255 138 115 / 10%);
+.graph button b {
+  position: absolute;
+  top: 100%;
+  left: 50%;
+  transform: translateX(-50%);
+  white-space: nowrap;
+  font-size: clamp(13px, 2.5cqw, 14px);
+  line-height: 20px;
+  font-weight: 570;
+  color: var(--label);
+  letter-spacing: 0.015em;
 }
-
-.markers button.selected {
-  color: #042219;
-  font-weight: 640;
-  background: var(--deep-accent);
-  border-color: var(--deep-accent);
-  box-shadow: 0 0 14px rgb(75 232 176 / 36%);
+.graph .muted {
+  opacity: 0.88;
+  filter: grayscale(1);
 }
-
-.flash {
-  gap: 8px 18px;
-  margin: 10px 0 4px;
-  padding: 8px 14px;
-  font: 600 var(--text-sm) var(--font-mono);
-  background: rgb(255 122 96 / 10%);
-  border: 1px solid rgb(255 138 115 / 26%);
-  border-radius: 10px;
+.graph button:hover,
+.graph button.chosen {
+  opacity: 1;
+}
+.graph button:is(:hover, .chosen, :focus-visible) .node {
+  transform: translateY(-3px) scale(1.08);
+}
+.graph button:is(:hover, .chosen, :focus-visible) .node::before {
+  box-shadow: 0 0 0 6px var(--brand-glow);
+}
+.graph button:is(:hover, .chosen, :focus-visible) b {
+  color: var(--brand);
+  font-weight: 650;
+}
+.tool {
+  color: var(--flow-focus);
+  display: grid;
+  place-items: center;
+  width: 72%;
+  height: 72%;
+  border: 1px solid var(--tool-border);
+  border-radius: 26%;
+  background: var(--tool);
+  box-shadow: 0 2px 5px var(--dim);
+}
+.tool svg {
+  stroke-width: 1.8;
+  width: 52%;
+  height: 52%;
+}
+.dot {
+  position: absolute;
+  right: 3%;
+  top: 12%;
+  width: 9px;
+  height: 9px;
+  border: 1.5px solid var(--tool);
+  background: var(--success);
+}
+.running .dot {
+  background: var(--brand);
+  box-shadow: 0 0 0 4px var(--brand-glow);
+}
+.error .dot {
+  background: var(--danger);
+}
+.caption {
+  gap: 12px;
+  font-size: 13px;
+  color: var(--label);
+  border-top: 1px solid var(--dim);
+  min-height: 36px;
+  padding-top: 12px;
+  line-height: 1.65;
   overflow-wrap: anywhere;
 }
-
-.flash-tag {
-  font-family: var(--font);
-  font-size: 11.5px;
-  color: var(--deep-ink-2);
+.detail {
+  width: 100%;
+  min-width: 0;
 }
-
+.detail-title,
+.transfer,
+.trace {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.detail-title {
+  margin-top: -5px;
+}
+.detail-title strong {
+  font-size: 14px;
+}
+.detail-title .model {
+  color: var(--meta);
+  overflow-wrap: anywhere;
+}
+.transfer {
+  color: var(--ink);
+  font-weight: 550;
+  margin: 2px 0;
+}
+.transfer svg {
+  color: var(--flow-focus);
+  flex-shrink: 0;
+}
+.detail-title button {
+  color: var(--brand);
+  border-radius: 18px;
+  min-height: 32px;
+  justify-content: center;
+}
+.detail-title button:hover {
+  background: var(--tool);
+}
+.detail-title .transfer {
+  margin: 0 0 0 4px;
+  padding-left: 12px;
+  border-left: 1px solid var(--dim);
+}
+.trace {
+  margin-left: auto;
+  padding: 0 6px;
+}
+.trace + .trace {
+  margin-left: 0;
+}
+@container (max-width: 395px) {
+  .detail-title {
+    gap: 4px;
+  }
+  .trace {
+    padding: 0 3px;
+  }
+  .trace svg {
+    display: none;
+  }
+  .detail-title:has(.transfer) {
+    flex-wrap: wrap;
+  }
+  .detail-title .transfer {
+    order: 3;
+    flex-basis: 100%;
+    border: 0;
+    padding: 0;
+    margin: 0;
+  }
+}
+.detail-title .dismiss {
+  display: grid;
+  place-items: center;
+  min-width: 32px;
+  margin-right: -6px;
+  color: var(--meta);
+}
+.detail-title :not(.trace) + .dismiss {
+  margin-left: auto;
+}
+.detail p {
+  margin: 0;
+}
+.caption strong {
+  flex: none;
+  color: var(--brand);
+  font-weight: 600;
+}
+.hint {
+  width: 100%;
+  font-size: 13px;
+  gap: 18px;
+  color: var(--meta);
+}
+.hint > span:last-child {
+  margin-left: auto;
+}
+.key {
+  gap: 7px;
+}
+.key i {
+  width: 8px;
+  height: 8px;
+  background: var(--flow-focus);
+  border-radius: 50%;
+}
+.key:nth-child(2) i {
+  background: var(--tool);
+  border-radius: 2px;
+  border: 1px solid var(--wire);
+}
+.markers {
+  gap: 6px;
+  flex-wrap: wrap;
+  font-size: 12px;
+  margin-bottom: 12px;
+  color: var(--meta);
+}
+.markers > span {
+  margin-right: auto;
+}
+.markers button {
+  font-size: 12px;
+  padding: 5px 9px;
+  border-radius: 20px;
+}
+.alarm,
+.markers .alarm,
+.alarm strong,
+.broken {
+  color: var(--danger);
+}
+.markers .alarm.selected {
+  background: var(--danger-soft);
+  border-color: var(--danger-border);
+}
+.flash {
+  gap: 8px;
+  font-size: 12px;
+  background: var(--tool);
+  border-radius: 6px;
+  flex-wrap: wrap;
+  padding: 8px 12px;
+  margin-top: 10px;
+}
 .scrub {
-  gap: 14px;
+  gap: 10px;
+  justify-content: space-between;
   margin-top: 12px;
-  font-family: var(--font-mono);
-  font-size: var(--text-xs);
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-  color: var(--deep-ink-3);
+  font: 12px var(--font-mono);
+  color: var(--meta);
 }
-
 .scrub-track {
   position: relative;
   flex: 1;
-  display: flex;
-  align-items: center;
-  height: 16px;
-}
-
-.scrub-track::before {
-  content: '';
-  position: absolute;
-  inset: 50% 0 auto 0;
   height: 4px;
-  transform: translateY(-50%);
-  background: rgb(255 255 255 / 10%);
-  border-radius: var(--radius-pill);
+  background: var(--dim);
+  border-radius: 4px;
 }
-
 .scrub-fill {
+  background: var(--flow-focus);
+  height: 100%;
+  border-radius: inherit;
+}
+.scrub input[type='range'] {
   position: absolute;
-  top: 50%;
-  left: 0;
-  height: 4px;
-  transform: translateY(-50%);
-  background: linear-gradient(90deg, var(--deep-cyan), var(--deep-accent));
-  border-radius: var(--radius-pill);
-  pointer-events: none;
-}
-
-.scrub input {
-  position: relative;
-  z-index: 1;
-  height: 16px;
-  margin: 0;
-  padding: 0;
+  inset: -9px 0 auto 0;
+  height: 22px;
   border: 0;
+  padding: 0;
+  margin: 0;
+  appearance: none;
   background: transparent;
-  box-shadow: none;
-  accent-color: var(--deep-accent);
   cursor: pointer;
+  box-shadow: none;
 }
-
-/* 中等宽度：节点改竖排 */
-@container (max-width: 760px) {
+.scrub input::-webkit-slider-thumb {
+  appearance: none;
+  background: var(--brand);
+  height: 12px;
+  width: 12px;
+  border-radius: 50%;
+}
+.scrub input:focus-visible {
+  outline: 2px solid var(--brand);
+}
+@container (max-width:500px) {
   .graph {
-    height: 214px;
+    height: 200px;
+    margin: 4px -10px 12px;
   }
-
-  .graph button {
-    flex-direction: column;
-    gap: 5px;
-    min-height: 62px;
-    padding: 5px 2px;
-    font-size: var(--text-xs);
+  .graph button b {
+    font-size: 12px;
+  }
+  header strong {
+    font-size: 14px;
+    gap: 6px;
+  }
+  .caption {
+    font-size: 12px;
   }
 }
-
-/* 窄屏：缩小节点并允许换行 */
-@container (max-width: 450px) {
+@container (max-width:350px) {
   .graph {
-    height: 208px;
+    --size: 39px;
+    height: 172px;
   }
-
-  .graph button {
-    width: 18.4%;
-    max-width: 72px;
-    min-height: 58px;
-    gap: 4px;
-    padding: 4px 1px;
-    font-size: var(--text-2xs);
-    line-height: 1.25;
-    overflow-wrap: anywhere;
+  .graph button b {
+    font-size: 12px;
   }
-
-  .graph button svg {
-    width: 15px;
-    height: 15px;
+  .hint {
+    gap: 12px;
+    font-size: 11px;
   }
-
-  .markers {
-    gap: 4px;
-  }
-
-  .markers > span {
+  .markers > span,
+  .head-icon {
     display: none;
   }
-
+  header button {
+    padding-inline: 6px;
+  }
   .markers button {
-    padding: 3px 8px;
-  }
-
-  .flash {
-    gap: 6px;
-    font-size: var(--text-xs);
-  }
-
-  .caption {
-    display: block;
-  }
-
-  .caption strong {
-    display: inline-block;
-    margin-bottom: 4px;
-  }
-
-  header strong {
-    font-size: var(--text-sm);
-  }
-
-  .controls {
-    gap: 4px;
-  }
-
-  .controls button {
-    padding: 6px 8px;
-  }
-
-  .scrub {
-    gap: 8px;
-    font-size: var(--text-2xs);
+    font-size: 11px;
   }
 }
-
-@media (max-width: 740px) {
-  .flow-map,
-  .flow-map.preview {
-    padding: 14px 12px;
+@container (max-width: 265px) {
+  .graph button b {
+    font-size: 11px;
   }
 }
-
-@media (prefers-reduced-motion: reduce) {
-  .travel,
-  .pulse {
-    animation: none;
+@media (max-height: 815px) and (min-width: 931px) {
+  .preview .graph {
+    height: 202px;
+    --size: clamp(42px, 11.5cqw, 64px);
   }
 }
 </style>

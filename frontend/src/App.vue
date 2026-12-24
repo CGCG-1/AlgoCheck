@@ -5,25 +5,17 @@ import {
   ArrowUpRight,
   Activity,
   Beaker,
-  BookOpen,
-  Braces,
   Check,
-  ChartNoAxesCombined,
   ChevronRight,
   CircleAlert,
   CircleCheck,
   Clock3,
   Code2,
   Download,
-  FileCode2,
   FlaskConical,
   GitCompareArrows,
   GitBranch,
-  History,
-  Layers3,
   LoaderCircle,
-  Monitor,
-  Moon,
   Play,
   Plus,
   RefreshCw,
@@ -31,19 +23,34 @@ import {
   Search,
   Settings2,
   ShieldCheck,
-  Sparkles,
-  Sun,
-  WandSparkles,
+  FilePlus2,
+  Cpu,
   X,
 } from 'lucide-vue-next'
+import AppDialog from './AppDialog.vue'
+import EnvironmentPanel from './EnvironmentPanel.vue'
+import DraftReview from './DraftReview.vue'
+import WorkspaceNav from './WorkspaceNav.vue'
+import RunHistory from './RunHistory.vue'
+import GuidePage from './GuidePage.vue'
+import PythonEditor from './PythonEditor.vue'
+import CodeVersion from './CodeVersion.vue'
 import CodeBlock from './CodeBlock.vue'
+import StatementReference from './StatementReference.vue'
+import type { Destination } from './agentResult'
 import AgentFlow from './AgentFlow.vue'
 import RelationPanel from './RelationPanel.vue'
 import PerformancePanel from './PerformancePanel.vue'
 import RelationProof from './RelationProof.vue'
 import ExperimentCenter from './ExperimentCenter.vue'
 import TestTimeline from './TestTimeline.vue'
-import PairDemo from './PairDemo.vue'
+import RunProgress from './RunProgress.vue'
+import ElapsedTime from './ElapsedTime.vue'
+import CaseEvidence from './CaseEvidence.vue'
+import { testStage } from './testStage'
+import { exampleFor, type Example } from './demoExamples'
+import { noSolutionOutput, executionLabel } from './programOutput'
+import TransformDemo from './TransformDemo.vue'
 
 type AnyData = Record<string, any>
 
@@ -51,23 +58,26 @@ type AnyData = Record<string, any>
 type Theme = 'light' | 'dark' | 'system'
 const THEME_KEY = 'algocheck-theme'
 const theme = ref<Theme>((localStorage.getItem(THEME_KEY) as Theme) || 'system')
-const themeOrder: Theme[] = ['system', 'light', 'dark']
-const themeLabel: Record<Theme, string> = { system: '跟随系统', light: '浅色', dark: '深色' }
-function applyTheme(next: Theme) {
-  if (next === 'system') document.documentElement.removeAttribute('data-theme')
-  else document.documentElement.dataset.theme = next
+const systemDark = window.matchMedia('(prefers-color-scheme: dark)')
+function applyTheme() {
+  const value = theme.value
+  document.documentElement.dataset.theme =
+    value === 'system' ? (systemDark.matches ? 'dark' : 'light') : value
 }
-watch(
-  theme,
-  (next) => {
-    localStorage.setItem(THEME_KEY, next)
-    applyTheme(next)
-  },
-  { immediate: true },
-)
-function cycleTheme() {
-  theme.value = themeOrder[(themeOrder.indexOf(theme.value) + 1) % themeOrder.length]
+applyTheme()
+systemDark.addEventListener('change', applyTheme)
+watch(theme, (value) => {
+  localStorage.setItem(THEME_KEY, value)
+  applyTheme()
+})
+const desktopEditor = window.matchMedia('(min-width: 931px)')
+const wideEditor = ref(desktopEditor.matches)
+function updateEditorLayout() {
+  wideEditor.value = desktopEditor.matches
 }
+desktopEditor.addEventListener('change', updateEditorLayout)
+const compact = ref(localStorage.getItem('algocheck-nav') === 'compact')
+watch(compact, (on) => localStorage.setItem('algocheck-nav', on ? 'compact' : 'full'))
 
 /* ───────────── 状态 ───────────── */
 const health = ref<AnyData>({}),
@@ -86,24 +96,15 @@ const statement = ref(''),
   draft = ref<AnyData | null>(null),
   job = ref<AnyData | null>(null)
 const pending = ref(false),
+  draftStartedAt = ref(0),
   error = ref(''),
   tab = ref('overview'),
   codeTab = ref('candidate')
-const sharedFault = ref(false),
-  metamorphic = ref(true),
+const metamorphic = ref(true),
   liveRules = ref(false),
   relationChoice = ref('auto'),
   measureScale = ref(false)
-const templates: Record<string, Record<string, string>> = {
-  array_k: {
-    pairs: '和不超过 K 的下标对数',
-    segments: '两段最大和 · 每段至多 K 项，中间至少空一项',
-  },
-  array: { subarray: '非空连续子数组的最大和' },
-  string: { unique: '最长无重复子串长度' },
-}
-const injectFault = ref(true),
-  autoRepair = ref(true),
+const autoRepair = ref(true),
   seed = ref(42),
   testCount = ref(60),
   strategy = ref('shrink')
@@ -111,29 +112,55 @@ const settings = ref(false),
   testFilter = ref('all'),
   testQuery = ref(''),
   selectedTest = ref<AnyData | null>(null)
-const historyQuery = ref(''),
-  historyStatus = ref('all'),
-  historyProvider = ref('all')
 const booting = ref(true)
 const source = ref<EventSource | null>(null)
 let poll: ReturnType<typeof setInterval> | undefined
 let loadingJob = false
 const busy = computed(() => pending.value || ['queued', 'running'].includes(job.value?.status))
+const sideEditor = computed(
+  () => wideEditor.value && provider.value === 'live' && mode.value === 'diagnose' && !draft.value,
+)
 const activePreset = computed(() => presets.value.find((p) => p.id === preset.value))
-const profileReady = computed(() => health.value.profiles?.find((p: AnyData) => p.id === modelProfile.value)?.ready ?? health.value.model_configured)
+const profileReady = computed(
+  () =>
+    health.value.profiles?.find((p: AnyData) => p.id === modelProfile.value)?.ready ??
+    health.value.model_configured,
+)
 const liveReady = computed(() => profileReady.value && health.value.docker?.ready)
+const roles = computed(() => health.value.profiles?.find((p: AnyData) => p.id === modelProfile.value)?.models)
 function modelLabel(record: AnyData) {
   if (record.provider === 'demo') return '内置演示'
+  if (record.request?.candidate?.trim()) {
+    return record.model_roles?.reference
+      ? '已提交代码 · 参考解 ' + record.model_roles.reference
+      : '已提交代码'
+  }
   const profile = health.value.profiles?.find((p: AnyData) => p.id === record.model_profile)
   if (profile) return profile.label
   const { solver, reference } = record.model_roles || {}
   if (solver && reference && solver !== reference) return solver + ' · ' + reference
   return solver || (record.model_profile ? '在线模型' : '学校模型')
 }
+function strategyName(strategy: string) {
+  return (
+    ({ shrink: '对拍并缩减反例', dual: '双解对拍', single: '单 Agent 自查' } as Record<string, string>)[
+      strategy
+    ] || strategy
+  )
+}
 const metrics = computed(() => job.value?.metrics || {})
 const running = computed(() => ['queued', 'running'].includes(job.value?.status))
-const canResume = computed(() => job.value?.provider === 'live' && job.value.request &&
-  ['error', 'interrupted'].includes(job.value.status))
+const activeTest = computed(() => {
+  const current = job.value
+  if (current && running.value && ['验证', '回归', '变形测试', '独立复检'].includes(current.stage))
+    return testStage({ phase: current.stage, round: current.repairs.length })
+})
+const canResume = computed(
+  () =>
+    job.value?.provider === 'live' &&
+    job.value.request &&
+    ['error', 'interrupted'].includes(job.value.status),
+)
 
 // Older runs kept the last shrunk example after a different problem arose.
 const unresolved = computed(() => {
@@ -178,7 +205,6 @@ const evidenceTitle = computed(() => {
   return '未通过的用例'
 })
 const noEvidenceTitle = computed(() => {
-  if (running.value) return '正在验证程序'
   if (job.value?.status === 'passed') return '全部用例通过'
   return job.value?.verdict || stateText(job.value?.status)
 })
@@ -196,16 +222,34 @@ function outstanding(r: AnyData) {
 const remaining = computed(() =>
   job.value?.status === 'needs_review' ? job.value.tests.filter(outstanding) : [],
 )
-async function showRemaining() {
+const timelineFilter = ref<{ label: string; failedOnly: boolean }>()
+function showStage(label: string, failedOnly: boolean) {
+  if (label === '独立复检' && !failedOnly) return showTests('holdout')
+  timelineFilter.value = { label, failedOnly }
+  void showTests('stage')
+}
+async function showTests(filter: string) {
   testQuery.value = ''
-  testFilter.value = 'remaining'
+  testFilter.value = filter
   tab.value = 'tests'
   await nextTick()
-  document.getElementById('tab-tests')?.focus()
+  document.querySelector('.test-table-wrap')?.scrollTo(0, 0)
+  const target = document.getElementById('tab-tests')
+  target?.focus({ preventScroll: true })
+  if (
+    target &&
+    (target.getBoundingClientRect().top < 70 ||
+      target.getBoundingClientRect().top > window.innerHeight * 0.48)
+  )
+    target.scrollIntoView({ block: 'center' })
 }
 const tests = computed(() => {
   const q = testQuery.value.trim().toLowerCase()
   return (job.value?.tests || []).filter((r: AnyData) => {
+    if (testFilter.value === 'stage' && timelineFilter.value) {
+      const { label, failedOnly } = timelineFilter.value
+      if (testStage(r) !== label || (failedOnly && r.passed)) return false
+    }
     if (testFilter.value === 'failed' && r.passed) return false
     if (testFilter.value === 'remaining' && !outstanding(r)) return false
     if (testFilter.value === 'relations' && !r.relation) return false
@@ -227,32 +271,35 @@ const tests = computed(() => {
 })
 const testTotal = computed(() => job.value?.tests?.length || 0)
 
-/* ───────────── 运行记录筛选 ───────────── */
-const historyFiltered = computed(() => {
-  const q = historyQuery.value.trim().toLowerCase()
-  return history.value.filter((r: AnyData) => {
-    if (historyStatus.value !== 'all' && r.status !== historyStatus.value) return false
-    if (historyProvider.value !== 'all' && r.provider !== historyProvider.value) return false
-    if (!q) return true
-    return (r.title + ' ' + r.id).toLowerCase().includes(q)
-  })
-})
-
-const historyPassedCount = computed(() => history.value.filter((r: AnyData) => r.status === 'passed').length)
-const historyLiveCount = computed(() => history.value.filter((r: AnyData) => r.provider === 'live').length)
-const historyPassRate = computed(() => {
-  const finished = history.value.filter((r: AnyData) => ['passed', 'needs_review'].includes(r.status))
-  return finished.length ? Math.round((historyPassedCount.value / finished.length) * 100) + '%' : '—'
-})
-
 const repairIndex = ref(-1)
 const lastRepair = computed(() => job.value?.repairs?.at(repairIndex.value))
 const shrinks = computed<AnyData[]>(() => {
   const steps = job.value?.shrinks || []
   return steps.filter((s: AnyData) => s.round === failed.value?.round && failed.value?.phase !== '独立复检')
 })
-const liveTopic = ref('排序、双指针与数对计数'),
+const liveTopic = ref(''),
   liveStatement = ref('')
+function useTopic(value: string) {
+  topic.value = value
+  document.getElementById('topic')?.focus()
+}
+function useStatement(p: AnyData) {
+  const sample = p.examples[0]
+  const range = [`${p.min_n} ≤ n ≤ ${p.max_n}`]
+  if (p.input_kind !== 'string') range.push(`${p.min_value} ≤ a[i] ≤ ${p.max_value}`)
+  if (p.input_kind === 'array_k') range.push(`${p.k_min} ≤ K ≤ ${p.k_max}`)
+  statement.value = [
+    p.title, p.statement, '数据范围：' + range.join('，'),
+    '样例输入', sample.input.trim(), '样例输出', sample.output.trim(),
+  ].join('\n')
+  document.getElementById('statement')?.focus()
+}
+const scaleHint = computed(() => {
+  const limit = draft.value?.problem?.max_n ?? (mode.value === 'generate' ? scale.value : 0)
+  if (!measureScale.value || !limit || limit > 10000 || limit < 1) return '复检后测耗时与峰值内存'
+  const sizes = [100, 1000].filter(n => n < limit)
+  return 'n = ' + [...sizes, limit].map(n => n.toLocaleString('en-US')).join(' → ')
+})
 let generation = 0,
   opened = 0
 watch(
@@ -264,41 +311,74 @@ watch(
   { flush: 'sync' },
 )
 watch(
-  [provider, preset, injectFault],
+  () => draft.value?.id,
   () => {
-    sharedFault.value = false
+    liveRules.value = draft.value?.mode === 'generate'
   },
-  { flush: 'sync' },
 )
-watch(() => draft.value?.id, () => {
-  liveRules.value = draft.value?.mode === 'generate'
-})
-watch(() => [draft.value?.id, draft.value?.problem?.input_kind, draft.value?.problem?.statement],
-  () => { relationChoice.value = 'auto' })
-watch(page, (next) => {
-  window.history.replaceState(
-    null,
-    '',
-    next !== 'workbench'
-      ? '?page=' + next
-      : next === 'workbench' && job.value
-        ? '?job=' + encodeURIComponent(job.value.id)
-        : location.pathname,
-  )
+watch(
+  () => [draft.value?.id, draft.value?.problem?.input_kind, draft.value?.problem?.statement],
+  () => {
+    relationChoice.value = 'auto'
+  },
+)
+function navigate(section: string) {
+  ++opened
+  if (section === 'history') showHistory()
+  else page.value = section
+}
+const locationKey = computed(() =>
+  page.value !== 'workbench'
+    ? '?page=' + page.value
+    : job.value
+      ? '?job=' + encodeURIComponent(job.value.id)
+      : '',
+)
+watch(locationKey, (query) => {
+  if (location.search !== query) window.history.pushState(null, '', location.pathname + query)
   window.scrollTo(0, 0)
 })
+async function readLocation() {
+  closeModals()
+  const params = new URLSearchParams(location.search)
+  const id = params.get('job')
+  const section = params.get('page')
+  if (section && ['experiments', 'history', 'guide'].includes(section)) navigate(section)
+  else if (id) await openJob(id)
+  else {
+    source.value?.close()
+    ++opened
+    job.value = null
+    page.value = 'workbench'
+  }
+}
+watch([page, () => job.value?.title], () => {
+  const titles: Record<string, string> = { experiments: '实验中心', history: '运行记录', guide: '项目说明' }
+  document.title = (titles[page.value] || job.value?.title || '验证工作台') + ' · AlgoCheck'
+})
+
 watch(
   () => job.value?.id,
   () => {
     logLimit.value = null
     logAgent.value = ''
     testQuery.value = ''
+    timelineFilter.value = undefined
     testFilter.value = 'all'
   },
 )
 
 const logLimit = ref<number | null>(null)
 const logAgent = ref('')
+const logList = ref<HTMLElement>()
+async function showLogs(id: string) {
+  logAgent.value = id
+  await nextTick()
+  if (!logList.value) return
+  logList.value.scrollTop = 0
+  logList.value.focus({ preventScroll: true })
+  logList.value.scrollIntoView({ block: 'nearest' })
+}
 const playbackEvents = computed<AnyData[]>(
   () => job.value?.events?.slice(0, logLimit.value ?? undefined) || [],
 )
@@ -321,20 +401,26 @@ function agentName(id: string) {
   return agentNames[id] || id
 }
 
+const versions = ref<Record<string, string>>({ pairs: 'shared', subarray: 'bad', unique: 'bad' })
+const pairBug = ref('shared')
 const codeVariant = computed({
-  get: () => (!injectFault.value ? 'good' : sharedFault.value ? 'shared' : 'bad'),
+  get: () => versions.value[preset.value],
   set: (v: string) => {
-    injectFault.value = v !== 'good'
-    sharedFault.value = v === 'shared'
+    versions.value[preset.value] = v
+    if (preset.value === 'pairs' && v !== 'good') pairBug.value = v
   },
 })
+const exampleRun = ref<{ id: string; example: Example }>()
+const preferredExample = computed(() =>
+  exampleRun.value?.id === job.value?.id ? exampleRun.value?.example : undefined,
+)
 const bugNames: Record<string, string> = {
   pairs: '漏掉等号',
   unique: '窗口左边界回退',
   subarray: '允许选择空数组',
 }
 const overviewRelation = computed(
-  () => failed.value?.relation || job.value?.repairs?.[0]?.evidence?.relation,
+  () => preferredExample.value || failed.value?.relation || job.value?.repairs?.[0]?.evidence?.relation,
 )
 const shrinkStep = ref(-1)
 watch(
@@ -378,11 +464,22 @@ async function api(path: string, init?: RequestInit) {
   }
   return response.json()
 }
+watch(error, async (message) => {
+  if (!message) return
+  await nextTick()
+  document.querySelector<HTMLElement>('main > .error-alert')?.scrollIntoView({ block: 'nearest' })
+})
+const checking = ref(false)
 async function refreshHealth() {
+  checking.value = true
   try {
     health.value = await api('/health')
+    if (error.value.startsWith('无法连接后端')) error.value = ''
   } catch {
+    health.value = {}
     error.value = '无法连接后端，请确认本地服务已启动'
+  } finally {
+    checking.value = false
   }
 }
 function showHistory() {
@@ -390,9 +487,13 @@ function showHistory() {
   void refreshHistory()
 }
 async function refreshHistory() {
-  history.value = await api('/jobs')
+  try {
+    history.value = await api('/jobs')
+  } catch (e: any) {
+    error.value = e.message
+  }
 }
-function newTask(nextMode?: string) {
+function newTask() {
   if (busy.value) return
   source.value?.close()
   ++opened
@@ -402,8 +503,17 @@ function newTask(nextMode?: string) {
   tab.value = 'overview'
   error.value = ''
   candidate.value = ''
-  window.history.replaceState(null, '', location.pathname)
-  if (nextMode) mode.value = nextMode
+  window.scrollTo(0, 0)
+}
+async function openFromGuide(nextMode: string) {
+  if (busy.value) return
+  if (job.value) newTask()
+  page.value = 'workbench'
+  mode.value = nextMode
+  changeProvider('live')
+  await nextTick()
+  const target = draft.value ? '.draft-panel' : nextMode === 'generate' ? '#topic' : '#statement'
+  document.querySelector<HTMLElement>(target)?.focus({ preventScroll: true })
 }
 function choosePreset() {
   draft.value = null
@@ -414,6 +524,8 @@ function choosePreset() {
 }
 function changeProvider(next: string) {
   if (provider.value === next) return
+  if (next === 'live' && !profileReady.value)
+    modelProfile.value = health.value.profiles?.find((p: AnyData) => p.ready)?.id || modelProfile.value
   if (provider.value === 'live') {
     liveTopic.value = topic.value
     liveStatement.value = statement.value
@@ -428,7 +540,48 @@ function changeProvider(next: string) {
     statement.value = liveStatement.value
   }
 }
+async function dismissDraft() {
+  draft.value = null
+  error.value = ''
+  await nextTick()
+  document.querySelector<HTMLElement>('.setup-panel button[type=submit]')?.focus({ preventScroll: true })
+  window.scrollTo(0, 0)
+}
+function draftRequest() {
+  return {
+    mode: mode.value,
+    provider: provider.value,
+    model_profile: modelProfile.value,
+    preset: preset.value,
+    topic: mode.value === 'generate' ? topic.value : '',
+    difficulty: difficulty.value,
+    scale: mode.value === 'generate' ? scale.value : 100,
+    statement: mode.value === 'diagnose' ? statement.value : '',
+  }
+}
+function testOptions() {
+  return {
+    candidate: mode.value === 'diagnose' && provider.value === 'live' ? candidate.value : '',
+    inject_fault: provider.value === 'demo' && codeVariant.value !== 'good',
+    shared_fault: provider.value === 'demo' && codeVariant.value === 'shared',
+    relation_profile:
+      provider.value === 'demo'
+        ? metamorphic.value
+          ? 'auto'
+          : 'off'
+        : liveRules.value
+          ? relationChoice.value
+          : 'off',
+    performance: provider.value === 'live' && measureScale.value,
+    auto_repair: autoRepair.value,
+    seed: seed.value,
+    test_count: testCount.value,
+    strategy: strategy.value,
+  }
+}
 async function createDraft() {
+  if (busy.value || draft.value || (provider.value === 'live' && !profileReady.value)) return
+  draftStartedAt.value = Date.now()
   pending.value = true
   error.value = ''
   draft.value = null
@@ -436,19 +589,16 @@ async function createDraft() {
   try {
     const result = await api('/drafts', {
       method: 'POST',
-      body: JSON.stringify({
-        mode: mode.value,
-        provider: provider.value,
-        model_profile: modelProfile.value,
-        preset: preset.value,
-        topic: mode.value === 'generate' ? topic.value : '',
-        difficulty: difficulty.value,
-        scale: mode.value === 'generate' ? scale.value : 100,
-        statement: mode.value === 'diagnose' ? statement.value : '',
-      }),
+      body: JSON.stringify(draftRequest()),
     })
-    if (token === generation) draft.value = result
-    else error.value = '设置已更改，请重新生成题面。'
+    if (token === generation) {
+      draft.value = result
+      await nextTick()
+      if (page.value === 'workbench') {
+        document.querySelector<HTMLElement>('.draft-panel')?.focus({ preventScroll: true })
+        window.scrollTo(0, 0)
+      }
+    } else error.value = '设置已更改，请重新生成题面。'
   } catch (e: any) {
     error.value = e.message
   } finally {
@@ -456,36 +606,20 @@ async function createDraft() {
   }
 }
 async function start() {
-  if (!draft.value) return
+  if (!draft.value || busy.value || (provider.value === 'live' && !liveReady.value)) return
+  if (!document.querySelector<HTMLFormElement>('.setup-panel')?.reportValidity()) return
   pending.value = true
   error.value = ''
   try {
+    const example =
+      provider.value === 'demo' && metamorphic.value ? exampleFor(preset.value, pairBug.value) : undefined
     const r = await api('/jobs', {
       method: 'POST',
-      body: JSON.stringify({
-        draft_id: draft.value.id,
-        problem: draft.value.problem,
-        candidate: mode.value === 'diagnose' && provider.value === 'live' ? candidate.value : '',
-        inject_fault: provider.value === 'demo' && injectFault.value,
-        shared_fault:
-          provider.value === 'demo' && preset.value === 'pairs' && injectFault.value && sharedFault.value,
-        relation_profile:
-          provider.value === 'demo'
-            ? metamorphic.value
-              ? 'auto'
-              : 'off'
-            : liveRules.value
-              ? relationChoice.value
-              : 'off',
-        performance: provider.value === 'live' && measureScale.value,
-        auto_repair: autoRepair.value,
-        seed: seed.value,
-        test_count: testCount.value,
-        strategy: strategy.value,
-      }),
+      body: JSON.stringify({ ...testOptions(), draft_id: draft.value.id, problem: draft.value.problem }),
     })
     draft.value = null
     tab.value = 'overview'
+    if (example) exampleRun.value = { id: r.id, example }
     await openJob(r.id)
   } catch (e: any) {
     error.value = e.message
@@ -525,9 +659,13 @@ async function revise() {
     testCount.value = previous.request?.test_count ?? 60
     strategy.value = previous.strategy || 'shrink'
     autoRepair.value = previous.request?.auto_repair ?? true
+    measureScale.value = previous.request?.performance ?? false
     modelProfile.value = next.model_profile || 'school'
     draft.value = next
-    window.history.replaceState(null, '', location.pathname)
+    await nextTick()
+    const relation = previous.request?.relation_profile
+    liveRules.value = !!relation && relation !== 'off'
+    relationChoice.value = liveRules.value ? relation : 'auto'
   } catch (e: any) {
     error.value = e.message
   } finally {
@@ -553,7 +691,13 @@ async function syncJob(id: string) {
 }
 async function openJob(id: string) {
   const token = ++opened
-  const data = await api('/jobs/' + encodeURIComponent(id))
+  let data: AnyData
+  try {
+    data = await api('/jobs/' + encodeURIComponent(id))
+  } catch (e: any) {
+    if (token === opened) error.value = e.message
+    return
+  }
   if (token !== opened) return
   source.value?.close()
   job.value = data
@@ -564,9 +708,9 @@ async function openJob(id: string) {
   codeTab.value = 'candidate'
   testFilter.value = 'all'
   repairIndex.value = -1
-  window.history.replaceState(null, '', '?job=' + encodeURIComponent(id))
   window.scrollTo(0, 0)
   if (['queued', 'running'].includes(job.value!.status)) {
+    void refreshHistory()
     const stream = new EventSource('/api/jobs/' + id + '/events')
     source.value = stream
     stream.onmessage = () => {
@@ -578,29 +722,31 @@ async function openJob(id: string) {
     })
   }
 }
+const noSolution = computed(() => noSolutionOutput(job.value?.problem?.statement ?? ''))
+function resultLabel(run: AnyData) {
+  if (run.status !== 'ok') return executionLabel(run.status)
+  return run.stdout.trim() === noSolution.value ? '无解' : '正常输出'
+}
 function inspect(row: AnyData) {
   selectedTest.value = row
 }
-async function sharedChallenge() {
+async function runExample(fromWorkspace = false) {
+  if (busy.value) return
+  if (fromWorkspace && !document.querySelector<HTMLFormElement>('.setup-panel')?.reportValidity()) return
+  const request = fromWorkspace ? draftRequest() : { provider: 'demo', mode: 'diagnose', preset: 'pairs' }
+  const example = exampleFor(request.preset, fromWorkspace ? pairBug.value : 'shared')
+  const options = fromWorkspace
+    ? testOptions()
+    : { inject_fault: true, shared_fault: true, test_count: 16, seed: 42, strategy: 'shrink' }
   pending.value = true
   error.value = ''
   try {
-    const demo = await api('/drafts', {
-      method: 'POST',
-      body: JSON.stringify({ provider: 'demo', mode: 'diagnose', preset: 'pairs' }),
-    })
+    const demo = await api('/drafts', { method: 'POST', body: JSON.stringify(request) })
     const run = await api('/jobs', {
       method: 'POST',
-      body: JSON.stringify({
-        draft_id: demo.id,
-        problem: demo.problem,
-        inject_fault: true,
-        shared_fault: true,
-        test_count: 16,
-        seed: 42,
-        strategy: 'shrink',
-      }),
+      body: JSON.stringify({ ...options, draft_id: demo.id, problem: demo.problem }),
     })
+    exampleRun.value = { id: run.id, example }
     await openJob(run.id)
   } catch (e: any) {
     error.value = e.message
@@ -620,6 +766,31 @@ const tabCounts = computed<Record<string, number>>(() => ({
   tests: testTotal.value,
   diff: job.value?.repairs?.length || 0,
 }))
+async function openAgentResult(target: Destination) {
+  if (target === 'relations' || target === 'tests') return showTests(target === 'tests' ? 'all' : 'relations')
+  if (target === 'diff') return showLastRepair()
+  if (target === 'problem') {
+    tab.value = 'overview'
+    await nextTick()
+    const details = document.querySelector<HTMLDetailsElement>('.run-details')
+    if (details) {
+      details.open = true
+      details.querySelector('summary')?.focus({ preventScroll: true })
+      details.scrollIntoView({ block: 'center' })
+    }
+    return
+  }
+  codeTab.value = target
+  tab.value = 'code'
+  await nextTick()
+  document.getElementById('tab-code')?.focus()
+}
+async function showLastRepair() {
+  repairIndex.value = -1
+  tab.value = 'diff'
+  await nextTick()
+  document.getElementById('tab-diff')?.focus()
+}
 function onTabKeydown(e: KeyboardEvent, index: number) {
   const total = tabs.length
   let next = -1
@@ -638,46 +809,7 @@ function closeModals() {
   if (selectedTest.value) selectedTest.value = null
   else if (settings.value) settings.value = false
 }
-function onKeydown(e: KeyboardEvent) {
-  if (!settings.value && !selectedTest.value) return
-  if (e.key === 'Escape') {
-    e.preventDefault()
-    closeModals()
-    return
-  }
-  if (e.key !== 'Tab') return
-  const root = document.querySelector<HTMLElement>('.modal')
-  if (!root) return
-  const items = root.querySelectorAll<HTMLElement>(
-    'a[href],button:not(:disabled),input:not(:disabled),select:not(:disabled),textarea:not(:disabled),[tabindex]:not([tabindex="-1"])',
-  )
-  if (!items.length) return
-  const first = items[0]
-  const last = items[items.length - 1]
-  if (e.shiftKey && document.activeElement === first) {
-    e.preventDefault()
-    last.focus()
-  } else if (!e.shiftKey && document.activeElement === last) {
-    e.preventDefault()
-    first.focus()
-  }
-}
-let restoreFocus: HTMLElement | null = null
-watch([settings, selectedTest], async ([s, t]) => {
-  const open = Boolean(s || t)
-  document.body.style.overflow = open ? 'hidden' : ''
-  if (open) {
-    restoreFocus = document.activeElement as HTMLElement | null
-    await nextTick()
-    document.querySelector<HTMLElement>('.modal [data-autofocus]')?.focus()
-  } else if (restoreFocus) {
-    restoreFocus.focus?.()
-    restoreFocus = null
-  }
-})
-
 onMounted(async () => {
-  window.addEventListener('keydown', onKeydown)
   try {
     void refreshHealth()
     await Promise.all([
@@ -687,10 +819,8 @@ onMounted(async () => {
         if (provider.value === 'demo') choosePreset()
       }),
     ])
-    const id = new URLSearchParams(location.search).get('job')
-    const section = new URLSearchParams(location.search).get('page')
-    if (section && ['experiments', 'history', 'guide'].includes(section)) page.value = section
-    else if (id) await openJob(id).catch((e) => (error.value = e.message))
+    await readLocation()
+    window.addEventListener('popstate', readLocation)
   } catch (e: any) {
     error.value = e.message
   } finally {
@@ -701,119 +831,33 @@ onMounted(async () => {
   }, 2000)
 })
 onUnmounted(() => {
-  window.removeEventListener('keydown', onKeydown)
-  document.body.style.overflow = ''
+  desktopEditor.removeEventListener('change', updateEditorLayout)
+  systemDark.removeEventListener('change', applyTheme)
+  window.removeEventListener('popstate', readLocation)
   source.value?.close()
   if (poll) clearInterval(poll)
 })
 </script>
 
 <template>
-  <div class="app-shell">
-    <aside class="sidebar">
-      <a href="/" class="brand"
-        ><span class="brand-mark"><Braces :size="22" /><Check class="brand-check" :size="11" /></span
-        ><span class="brand-text"
-          ><span>Algo<span class="brand-light">Check</span></span>
-          <small class="brand-sub">VERIFICATION LAB</small></span
-        ></a
-      >
-      <nav>
-        <button
-          aria-label="验证工作台"
-          :class="{ active: page === 'workbench' }"
-          :aria-current="page === 'workbench' ? 'page' : undefined"
-          @click="page = 'workbench'"
-        >
-          <Layers3 :size="18" />验证工作台
-        </button>
-        <button
-          aria-label="实验中心"
-          :class="{ active: page === 'experiments' }"
-          :aria-current="page === 'experiments' ? 'page' : undefined"
-          @click="page = 'experiments'"
-        >
-          <ChartNoAxesCombined :size="18" />实验中心</button
-        ><button
-          aria-label="运行记录"
-          :class="{ active: page === 'history' }"
-          :aria-current="page === 'history' ? 'page' : undefined"
-          @click="showHistory"
-        >
-          <History :size="18" />运行记录<span class="nav-count">{{ history.length }}</span></button
-        ><button
-          aria-label="项目说明"
-          :class="{ active: page === 'guide' }"
-          :aria-current="page === 'guide' ? 'page' : undefined"
-          @click="page = 'guide'"
-        >
-          <BookOpen :size="18" />项目说明
-        </button>
-      </nav>
-      <div class="sidebar-divider"></div>
-      <div class="workspace-label" v-if="history.length">最近运行</div>
-      <div class="recent-runs">
-        <button
-          v-for="item in history.slice(0, 4)"
-          :key="item.id"
-          @click="openJob(item.id)"
-          :disabled="pending"
-          :class="{ current: page === 'workbench' && item.id === job?.id }"
-        >
-          <i :class="item.status" :title="stateText(item.status)"></i>
-          <span>{{ item.title }}</span><small
-            >{{ timeText(item.created_at) }} · {{ item.provider === 'demo' ? '演示' : '模型' }}</small
-          >
-        </button>
-      </div>
-      <div class="sidebar-foot">
-        <div class="sidebar-env-card">
-          <div class="sidebar-env-row">
-            <span>学校模型</span>
-            <span class="env-pill" :class="{ ready: health.model_configured }">
-              <i></i>{{ health.model_configured ? health.model || '已就绪' : '未配置' }}
-            </span>
-          </div>
-          <div class="sidebar-env-row">
-            <span>Docker 沙箱</span>
-            <span class="env-pill" :class="{ ready: health.docker?.ready }">
-              <i></i>{{ health.docker?.ready ? '隔离就绪' : '演示模式' }}
-            </span>
-          </div>
-        </div>
-      </div>
-    </aside>
-
+  <div class="app-shell" :class="{ compact }">
     <div class="main-shell">
-      <header class="topbar">
-        <div class="breadcrumb">
-          AlgoCheck <ChevronRight :size="14" /><strong>{{
-            page === 'experiments'
-              ? '实验中心'
-              : page === 'history'
-                ? '运行记录'
-                : page === 'guide'
-                  ? '项目说明'
-                  : '验证工作台'
-          }}</strong>
-        </div>
-        <div class="top-actions">
-          <span class="environment-badge"><span class="status-dot"></span>本地环境</span
-          ><button
-            class="icon-button"
-            :aria-label="'外观：' + themeLabel[theme] + '，点击切换'"
-            :title="'外观：' + themeLabel[theme]"
-            @click="cycleTheme"
-          >
-            <Sun v-if="theme === 'light'" :size="18" /><Moon
-              v-else-if="theme === 'dark'"
-              :size="18"
-            /><Monitor v-else :size="18" /></button
-          ><button class="icon-button" aria-label="环境配置" @click="settings = true">
-            <Settings2 :size="18" />
-          </button>
-        </div>
-      </header>
+      <WorkspaceNav
+        v-model:theme="theme"
+        :page="page"
+        :collapsed="compact"
+        :checking="checking"
+        :history="history"
+        :health="health"
+        :job="job"
+        :pending="pending"
+        :time-text="timeText"
+        :state-text="stateText"
+        @navigate="navigate"
+        @open="openJob"
+        @settings="settings = true"
+        @collapse="compact = !compact"
+      />
       <main>
         <div v-if="error" class="alert error-alert" role="alert">
           <CircleAlert :size="18" /><span>{{ error }}</span
@@ -834,290 +878,304 @@ onUnmounted(() => {
         </div>
 
         <template v-else>
-          <ExperimentCenter
-            v-if="page === 'experiments'"
-            :api="api"
-            :busy="busy"
-            @challenge="sharedChallenge"
-          />
+          <ExperimentCenter v-if="page === 'experiments'" :api="api" :busy="busy" @challenge="runExample()" />
           <template v-if="page === 'workbench'">
             <template v-if="!job">
               <div class="page-heading task-heading">
                 <div>
-                  <div class="eyebrow"><i></i>MULTI-AGENT VERIFICATION STUDIO</div>
                   <h1>新建任务</h1>
-                  <p class="page-sub">独立双解对拍、变形不变量检验、合法反例缩减与自动修复闭环。</p>
+                  <p class="page-sub">
+                    {{
+                      draft
+                        ? provider === 'demo'
+                          ? '核对题目和样例，准备好后开始测试。'
+                          : '可以直接修改题面、数据范围和样例。'
+                        : provider === 'demo'
+                          ? mode === 'generate'
+                            ? '先试一道示例题，或切换到在线模型，按知识点出题。'
+                            : '用示例程序查看诊断过程，或切换到在线模型，提交自己的题目。'
+                          : mode === 'generate'
+                            ? '从知识点生成算法题，确认题面后验证解法。'
+                            : '粘贴题面，可附上 Python 代码。代码留空时由 Solver 编写。'
+                    }}
+                  </p>
                 </div>
-                <div class="hero-pills" aria-hidden="true">
-                  <span class="hero-pill"><Sparkles :size="13" />5 独立 Agent</span>
-                  <span class="hero-pill"><GitCompareArrows :size="13" />变形测试</span>
-                  <span class="hero-pill"><ShieldCheck :size="13" />Docker 隔离</span>
-                </div>
+                <ol class="steps" aria-label="验证步骤">
+                  <li :class="{ done: draft }" :aria-current="!draft ? 'step' : undefined">
+                    <span><Check v-if="draft" :size="14" /><template v-else>1</template></span
+                    >配置任务
+                  </li>
+                  <li :aria-current="draft ? 'step' : undefined"><span>2</span>确认题目</li>
+                  <li><span>3</span>查看结果</li>
+                </ol>
               </div>
-              <div class="setup-grid">
-                <section class="panel setup-panel">
-                  <div class="task-modes" role="group" aria-label="任务类型">
-                    <button :aria-pressed="mode === 'generate'" @click="mode = 'generate'">
-                      <Sparkles :size="16" />自动出题
-                    </button>
-                    <button :aria-pressed="mode === 'diagnose'" @click="mode = 'diagnose'">
-                      <ScanLine :size="16" />检查已有题目
-                    </button>
-                  </div>
-                  <label class="field-label">运行方式</label>
-                  <div class="segmented">
-                    <button
-                      :class="{ active: provider === 'demo' }"
-                      :aria-pressed="provider === 'demo'"
-                      @click="changeProvider('demo')"
-                    >
-                      <Beaker :size="15" />内置演示</button
-                    ><button
-                      :class="{ active: provider === 'live' }"
-                      :aria-pressed="provider === 'live'"
-                      @click="changeProvider('live')"
-                    >
-                      <Activity :size="15" />{{ ['school', 'ecnu_max'].includes(modelProfile) ? '学校模型' : '在线模型' }}
-                    </button>
-                  </div>
-                  <div class="source-note warning" v-if="provider === 'live' && health.ok && !liveReady">
-                    <CircleAlert :size="15" />
-                    <span
-                      >{{
-                        !profileReady ? '所选模型还没配置。' : '启动 Docker 后就能运行代码。'
-                      }}
-                      <button class="text-link" @click="settings = true">查看设置</button>
-                    </span>
-                  </div>
-                  <template v-if="provider === 'demo'"
-                    ><label class="field-label">示例题</label
-                    ><select v-model="preset" @change="choosePreset">
-                      <option v-for="p in presets" :value="p.id">{{ p.title }} · {{ p.topic }}</option>
-                    </select></template
-                  >
-                  <template v-if="mode === 'generate'"
-                    ><template v-if="provider === 'live'">
-                      <label class="field-label">知识点</label>
-                      <input v-model="topic" placeholder="例如前缀和、双指针、动态规划" />
-                    </template>
-                    <div :class="provider === 'live' ? 'two-fields' : ''">
-                      <div v-if="provider === 'live'">
-                        <label class="field-label">难度</label>
-                        <select v-model="difficulty">
-                          <option>入门</option>
-                          <option>中等</option>
-                          <option>进阶</option>
-                        </select>
-                      </div>
-                      <div>
-                        <label class="field-label">最大规模 n</label
-                        ><input v-model.number="scale" type="number" min="10" max="10000" />
-                      </div></div
-                  ></template>
-                  <template v-else
-                    ><label class="field-label">题面</label
-                    ><textarea
-                      v-model="statement"
-                      :readonly="provider === 'demo'"
-                      rows="6"
-                      placeholder="输入题意、输入输出格式、范围及样例…"
-                    ></textarea
-                    ><label v-if="provider === 'live'" class="field-label"
-                      >代码 <span>Python · 可选</span></label
-                    ><textarea
-                      v-if="provider === 'live'"
-                      v-model="candidate"
-                      class="code-input"
-                      rows="5"
-                      placeholder="# 留空时自动生成解法"
-                    ></textarea>
-                  </template>
-                  <template v-if="provider === 'demo'">
-                    <label class="field-label" for="version">代码版本</label>
-                    <select id="version" v-model="codeVariant">
-                      <option value="bad">错误版 · {{ bugNames[preset] }}</option>
-                      <option value="shared" v-if="preset === 'pairs'">两份代码都忽略负号</option>
-                      <option value="good">正确版</option>
-                    </select>
-                  </template>
-                  <div class="run-options">
-                    <label v-if="provider === 'demo'">
-                      <input type="checkbox" role="switch" v-model="metamorphic" />
-                      <span>变形测试</span><small>对比变换前后的答案</small>
-                    </label>
-                    <label v-if="strategy !== 'single'">
-                      <input type="checkbox" role="switch" v-model="autoRepair" />
-                      <span>自动修复</span><small>最多 2 轮</small>
-                    </label>
-                    <label v-if="provider === 'live'">
-                      <input type="checkbox" role="switch" v-model="measureScale" />
-                      <span>规模测试</span><small>通过复检后测时间和内存</small>
-                    </label>
-                  </div>
-                  <details class="advanced">
-                    <summary><Settings2 :size="14" />更多设置 <ChevronRight :size="14" /></summary>
+              <div
+                class="setup-grid"
+                :class="{ examples: provider === 'demo' && !draft && mode === 'generate' }"
+              >
+                <form class="panel setup-panel" @submit.prevent="createDraft" :aria-busy="pending">
+                  <fieldset :disabled="pending">
+                    <div class="task-modes" role="group" aria-label="任务类型">
+                      <button type="button" :aria-pressed="mode === 'generate'" @click="mode = 'generate'">
+                        <FilePlus2 :size="17" />自动出题
+                      </button>
+                      <button type="button" :aria-pressed="mode === 'diagnose'" @click="mode = 'diagnose'">
+                        <ScanLine :size="17" />检查已有题目
+                      </button>
+                    </div>
+                    <div class="field-label" id="provider-label">
+                      运行方式<span v-if="provider === 'demo'">内置演示不调用模型</span>
+                    </div>
+                    <div class="segmented" role="group" aria-labelledby="provider-label">
+                      <button
+                        type="button"
+                        :class="{ active: provider === 'demo' }"
+                        :aria-pressed="provider === 'demo'"
+                        @click="changeProvider('demo')"
+                      >
+                        <Beaker :size="15" />内置演示</button
+                      ><button
+                        type="button"
+                        :class="{ active: provider === 'live' }"
+                        :aria-pressed="provider === 'live'"
+                        @click="changeProvider('live')"
+                      >
+                        <Cpu :size="16" />在线模型
+                      </button>
+                    </div>
                     <template v-if="provider === 'live'">
                       <label class="field-label" for="model-profile">模型分工</label>
                       <select id="model-profile" v-model="modelProfile">
                         <option v-if="!health.profiles" value="school">学校模型</option>
-                        <option v-for="p in health.profiles" :key="p.id" :value="p.id" :disabled="!p.ready">{{ p.label }}</option>
+                        <option v-for="p in health.profiles" :key="p.id" :value="p.id" :disabled="!p.ready">
+                          {{ p.label }}
+                        </option>
                       </select>
                     </template>
-                    <div class="two-fields">
-                      <div>
-                        <label class="field-label">随机种子</label
-                        ><input v-model.number="seed" type="number" min="0" max="2147483647" />
-                      </div>
-                      <div>
-                        <label class="field-label">首轮用例数</label
-                        ><input v-model.number="testCount" type="number" min="10" max="200" />
-                      </div>
-                    </div>
-                    <label class="field-label">验证策略</label
-                    ><select v-model="strategy">
-                      <option value="shrink">对拍并缩减反例</option>
-                      <option value="dual">只对拍，保留原始反例</option>
-                      <option v-if="provider === 'live'" value="single">单 Agent 自查</option>
-                    </select>
-                  </details>
-                  <button
-                    class="primary-button full"
-                    @click="createDraft"
-                    :disabled="pending || (provider === 'live' && !profileReady)"
-                  >
-                    <LoaderCircle v-if="pending" class="spin" :size="17" /><WandSparkles
-                      v-else
-                      :size="17"
-                    />{{
-                      pending
-                        ? '处理中…'
-                        : provider === 'demo'
-                          ? '预览题目'
-                          : mode === 'generate'
-                            ? '生成题目'
-                            : '解析题面'
-                    }}<ArrowRight v-if="!pending" :size="17" />
-                  </button>
-                </section>
-
-                <div v-if="!draft" class="stage-side">
-                  <AgentFlow :preset="provider === 'demo' ? preset : undefined" />
-                  <PairDemo
-                    v-if="provider === 'demo'"
-                    :busy="busy"
-                    @run="sharedChallenge"
-                    @compare="page = 'experiments'"
-                  />
-                </div>
-
-                <section v-else class="panel draft-panel">
-                  <div class="section-title">
-                    <span>确认题目</span>
-                  </div>
-                  <div class="draft-content">
-                    <input
-                      class="title-input"
-                      v-model="draft.problem.title"
-                      :readonly="provider === 'demo'"
-                      aria-label="题目标题"
-                    /><textarea
-                      v-model="draft.problem.statement"
-                      :readonly="provider === 'demo'"
-                      rows="7"
-                      aria-label="题面"
-                    ></textarea>
-                    <div class="spec-badges">
+                    <div class="source-note warning" v-if="provider === 'live' && health.ok && !liveReady">
+                      <CircleAlert :size="15" />
                       <span
-                        >输入
-                        {{
-                          ({ array: '整数数组', array_k: '数组和 K', string: '字符串' } as AnyData)[
-                            draft.problem.input_kind
-                          ]
-                        }}</span
-                      ><span>n ≤ {{ draft.problem.max_n }}</span
-                      ><span>目标 {{ draft.problem.target_complexity }}</span>
+                        >{{ !profileReady ? '所选模型还没配置。' : '启动 Docker 后就能运行代码。' }}
+                        <button type="button" class="text-link" @click="settings = true">查看设置</button>
+                      </span>
                     </div>
-                    <details v-if="provider === 'live'" class="advanced">
-                      <summary>修改数据范围</summary>
+                    <template v-if="provider === 'demo'"
+                      ><label class="field-label" for="preset">示例题</label
+                      ><select id="preset" v-model="preset" @change="choosePreset">
+                        <option v-for="p in presets" :value="p.id">{{ p.title }} · {{ p.topic }}</option>
+                      </select></template
+                    >
+                    <template v-if="mode === 'generate'"
+                      ><template v-if="provider === 'live'">
+                        <label class="field-label" for="topic">知识点</label>
+                        <input
+                          id="topic"
+                          required
+                          pattern=".*\S.*"
+                          maxlength="500"
+                          v-model="topic"
+                          placeholder="例如前缀和、双指针、动态规划"
+                        />
+                      </template>
+                      <div class="two-fields" :class="{ 'sample-fields': provider === 'demo' }">
+                        <div v-if="provider === 'live'">
+                          <label class="field-label" for="level">难度</label>
+                          <select id="level" v-model="difficulty">
+                            <option>入门</option>
+                            <option>中等</option>
+                            <option>进阶</option>
+                          </select>
+                        </div>
+                        <div>
+                          <label class="field-label" for="scale">最大规模 n</label
+                          ><input
+                            id="scale"
+                            required
+                            v-model.number="scale"
+                            type="number"
+                            min="10"
+                            max="10000"
+                          />
+                        </div>
+                        <div v-if="provider === 'demo'">
+                          <CodeVersion v-model="codeVariant" :preset="preset" :bug="bugNames[preset]" />
+                        </div></div
+                    ></template>
+                    <template v-else-if="provider === 'live'"
+                      ><div class="field-label">
+                        <label for="statement">题面</label>
+                        <button v-if="!statement.trim() && activePreset" type="button" class="text-link fill-statement" @click="useStatement(activePreset.problem)">
+                          填入示例题面
+                        </button>
+                      </div
+                      ><textarea
+                        id="statement"
+                        required
+                        minlength="10"
+                        maxlength="18000"
+                        v-model="statement"
+                        :rows="sideEditor ? 6 : 5"
+                        placeholder="输入题意、输入输出格式、范围及样例…"
+                      ></textarea>
+                      <PythonEditor
+                        v-if="!sideEditor"
+                        v-model="candidate"
+                        :statement="statement"
+                        :disabled="pending"
+                      />
+                    </template>
+                    <div v-else class="sample-diagnose">
+                      <details class="sample-text">
+                        <summary>查看示例题面</summary>
+                        <p>{{ statement }}</p>
+                      </details>
+                      <CodeVersion v-model="codeVariant" :preset="preset" :bug="bugNames[preset]" />
+                    </div>
+                    <div class="run-options">
+                      <label v-if="provider === 'demo'">
+                        <input type="checkbox" role="switch" v-model="metamorphic" />
+                        <span>变形测试</span><small>检查输入变换前后的输出规律</small>
+                      </label>
+                      <label v-if="strategy !== 'single'">
+                        <input type="checkbox" role="switch" v-model="autoRepair" />
+                        <span>自动修复</span><small>发现错误后最多修复 2 轮</small>
+                      </label>
+                      <label v-if="provider === 'live'">
+                        <input type="checkbox" role="switch" v-model="measureScale" />
+                        <span>规模测试</span><small>{{ scaleHint }}</small>
+                      </label>
+                    </div>
+                    <details class="advanced">
+                      <summary>
+                        <Settings2 :size="15" />更多设置 <small>{{ strategyName(strategy) }}</small
+                        ><ChevronRight :size="14" />
+                      </summary>
+
                       <div class="two-fields">
                         <div>
-                          <label class="field-label">最小 n</label
-                          ><input type="number" v-model.number="draft.problem.min_n" />
+                          <label class="field-label" for="seed">随机种子</label
+                          ><input
+                            id="seed"
+                            required
+                            v-model.number="seed"
+                            type="number"
+                            min="0"
+                            max="2147483647"
+                          />
                         </div>
                         <div>
-                          <label class="field-label">最大 n</label
-                          ><input type="number" v-model.number="draft.problem.max_n" />
+                          <label class="field-label" for="test-count">首轮用例数</label
+                          ><input
+                            id="test-count"
+                            required
+                            v-model.number="testCount"
+                            type="number"
+                            min="10"
+                            max="200"
+                          />
                         </div>
                       </div>
-                      <div class="two-fields" v-if="draft.problem.input_kind !== 'string'">
-                        <div>
-                          <label class="field-label">元素最小值</label
-                          ><input type="number" v-model.number="draft.problem.min_value" />
-                        </div>
-                        <div>
-                          <label class="field-label">元素最大值</label
-                          ><input type="number" v-model.number="draft.problem.max_value" />
-                        </div>
-                      </div>
-                      <div class="two-fields" v-if="draft.problem.input_kind === 'array_k'">
-                        <div>
-                          <label class="field-label">K 最小值</label
-                          ><input type="number" v-model.number="draft.problem.k_min" />
-                        </div>
-                        <div>
-                          <label class="field-label">K 最大值</label
-                          ><input type="number" v-model.number="draft.problem.k_max" />
-                        </div>
-                      </div>
-                      <template v-if="draft.problem.input_kind === 'string'"
-                        ><label class="field-label">字符集</label><input v-model="draft.problem.alphabet"
-                      /></template>
+                      <label class="field-label" for="strategy">验证策略</label
+                      ><select id="strategy" v-model="strategy">
+                        <option value="shrink">对拍并缩减反例</option>
+                        <option value="dual">只对拍，保留原始反例</option>
+                        <option v-if="provider === 'live'" value="single">单 Agent 自查</option>
+                      </select>
                     </details>
-                    <div class="example-title">样例</div>
-                    <div v-for="(ex, i) in draft.problem.examples" :key="i" class="example-grid">
-                      <div>
-                        <small>输入</small
-                        ><textarea v-model="ex.input" :readonly="provider === 'demo'" rows="3" />
-                      </div>
-                      <div>
-                        <small>输出</small
-                        ><textarea v-model="ex.output" :readonly="provider === 'demo'" rows="3" />
-                      </div>
+                    <div v-if="draft" class="draft-ready" role="status">
+                      <CircleCheck :size="16" />题面已就绪，确认后开始测试
                     </div>
-                    <div v-if="provider === 'live'" class="rule-options">
-                      <label class="check-label"
-                        ><input type="checkbox" v-model="liveRules" />启用变形测试</label
-                      >
-                      <template v-if="liveRules">
-                        <select v-model="relationChoice" aria-label="变形规则">
-                          <option value="auto">由 Tester 根据题意推荐</option>
-                          <option v-for="(name, key) in templates[draft.problem.input_kind]" :key="key" :value="key">{{ name }}</option>
-                        </select>
-                        <p>先用枚举法核对样例和变换前后的答案。没有合适的规则时，只做常规测试和复检。</p>
+                    <button
+                      v-else
+                      type="submit"
+                      class="primary-button full"
+                      :class="{ 'draft-pending': pending && provider === 'live' }"
+                      :disabled="pending || (provider === 'live' && !profileReady)"
+                    >
+                      <template v-if="pending">
+                        <LoaderCircle class="spin" :size="17" />
+                        <template v-if="provider === 'live'">
+                          {{ mode === 'generate' ? 'Author 正在生成题目' : 'Author 正在解析题面' }}
+                          <ElapsedTime :since="draftStartedAt" />
+                        </template>
+                        <template v-else>正在准备示例</template>
                       </template>
-                    </div>
-                    <div v-if="!draft.problem.supported" class="alert error-alert">
-                      目前支持数组、数组加 K 和字符串题。
-                    </div>
-                    <details
-                      v-if="provider === 'live' && draft.problem.review_notes.length"
-                      class="advanced"
-                    >
-                      <summary>题面备注</summary>
-                      <p v-for="note in draft.problem.review_notes">{{ note }}</p>
-                    </details>
-                  </div>
-                  <div class="draft-action">
-                    <button class="secondary-button" @click="draft = null">返回</button
-                    ><button
-                      class="primary-button"
-                      :disabled="busy || (provider === 'live' && !liveReady) || !draft.problem.supported"
-                      @click="start"
-                    >
-                      <Play :size="16" />开始测试
+                      <template v-else>
+                        {{ provider === 'demo' ? '预览题目' : mode === 'generate' ? '生成题目' : '解析题面' }}
+                        <ArrowRight :size="17" />
+                      </template>
                     </button>
-                  </div>
-                </section>
+                  </fieldset>
+                </form>
+
+                <div v-if="!draft" class="stage-side">
+                  <PythonEditor
+                    v-if="sideEditor"
+                    v-model="candidate"
+                    :statement="statement"
+                    standalone
+                    :disabled="pending"
+                  />
+                  <AgentFlow
+                    :models="provider === 'live' ? roles : undefined"
+                    :strategy="strategy"
+                    :repair="autoRepair"
+                    :metamorphic="provider === 'demo' ? metamorphic : undefined"
+                    :example="provider === 'demo' ? exampleFor(preset, pairBug).rule : undefined"
+                  />
+                  <TransformDemo
+                    v-if="provider === 'demo'"
+                    :busy="busy"
+                    v-model:version="codeVariant"
+                    :preset="preset"
+                    :pair-bug="pairBug"
+                    :enabled="metamorphic"
+                    @enable="metamorphic = true"
+                    @run="runExample(true)"
+                    @compare="page = 'experiments'"
+                  />
+                  <section v-else-if="!sideEditor" class="panel online-note">
+                    <template v-if="pending">
+                      <h2 role="status"><FilePlus2 :size="17" />下一步，确认题面</h2>
+                      <p>草稿完成后，可以修改题意、输入范围和样例。确认后再开始测试。</p>
+                    </template>
+                    <template v-else>
+                      <template v-if="mode === 'generate'">
+                        <h2><FilePlus2 :size="17" />出题提示</h2>
+                        <p>填写一个知识点即可。想指定题型，也可以加上输入范围或目标复杂度。</p>
+                        <div class="topic-suggestions" v-if="!topic.trim()" role="group" aria-label="常用主题">
+                          <button v-for="item in ['动态规划', '滑动窗口', '前缀和']" :key="item" @click="useTopic(item)">
+                            {{ item }}<ArrowUpRight :size="13" />
+                          </button>
+                        </div>
+                      </template>
+                      <p v-else>
+                        请写清输入格式、取值范围和样例。已有 Python 解法可以一起提交，留空则由 Solver 编写。
+                      </p>
+                      <p class="note-link">
+                        支持整数数组、数组和 K、字符串，输出为一个整数。<button
+                          class="text-link"
+                          @click="navigate('guide')"
+                        >
+                          查看格式 <ArrowUpRight :size="13" />
+                        </button>
+                      </p>
+                    </template>
+                  </section>
+                </div>
+
+                <DraftReview
+                  v-else
+                  v-model:problem="draft.problem"
+                  v-model:rules="liveRules"
+                  v-model:relation="relationChoice"
+                  :provider="provider"
+                  :busy="busy"
+                  :ready="!!liveReady"
+                  @back="dismissDraft"
+                  @start="start"
+                  @settings="settings = true"
+                />
               </div>
             </template>
 
@@ -1126,26 +1184,20 @@ onUnmounted(() => {
                 <div>
                   <div class="run-title">
                     <h1>{{ job.title }}</h1>
-                    <strong class="verdict" :class="job.status">
+                    <strong class="verdict" role="status" :class="job.status">
                       <LoaderCircle v-if="running" class="spin" :size="15" />
                       <CircleCheck v-else-if="job.status === 'passed'" :size="15" />
-                      <CircleAlert v-else :size="15" />{{ job.status === 'passed' && metrics.repair_rounds ? '修复后测试通过' : stateText(job.status) }}
+                      <CircleAlert v-else :size="15" />{{
+                        job.status === 'passed' && metrics.repair_rounds
+                          ? '修复后测试通过'
+                          : stateText(job.status)
+                      }}
                     </strong>
                   </div>
                   <p>
-                    <span class="mono">#{{ job.id.slice(0, 8) }}</span>
-                    <span>{{ modelLabel(job) }}</span><span
-                      >种子 {{ job.seed ?? '—' }}</span
-                    ><span
-                      >策略
-                      {{
-                        ({ shrink: '双解＋缩减', dual: '独立双解', single: '单 Agent 自查' } as AnyData)[
-                          job.strategy
-                        ]
-                      }}</span
-                    >
+                    <span>{{ modelLabel(job) }}</span>
+                    <span v-if="job.strategy">{{ strategyName(job.strategy) }}</span>
                     <span v-if="metrics.seconds"><Clock3 :size="13" /> {{ metrics.seconds }} 秒</span>
-                    <span v-if="job.repairs.length">{{ job.repairs.length }} 轮修复</span>
                   </p>
                 </div>
                 <div class="run-actions">
@@ -1158,11 +1210,14 @@ onUnmounted(() => {
                     <RefreshCw :size="15" />修订并复检</button
                   ><button v-if="!running" class="secondary-button" @click="newTask()">
                     <Plus :size="16" />新建任务</button
-                  ><a v-if="!running" class="primary-button" :href="'/api/jobs/' + job.id + '/export'"
+                  ><a
+                    v-if="!running"
+                    class="secondary-button export-button"
+                    :href="'/api/jobs/' + job.id + '/export'"
                     ><Download :size="16" />导出题包</a
-                  ><span v-else class="running-badge" role="status"
-                    ><LoaderCircle :size="16" class="spin" />{{ job.stage }}</span
-                  >
+                  ><span v-else class="task-clock">
+                    <Clock3 :size="16" />已用时 <ElapsedTime :since="job.created_at" />
+                  </span>
                 </div>
               </div>
               <div v-if="job.error" class="alert error-alert" role="alert">
@@ -1176,18 +1231,30 @@ onUnmounted(() => {
               </div>
               <p v-if="job.resumed_from" class="muted-note">
                 接续自
-                <button class="text-link" @click="openJob(job.resumed_from)">#{{ job.resumed_from.slice(0, 8) }}</button>。
+                <button class="text-link" @click="openJob(job.resumed_from)">
+                  #{{ job.resumed_from.slice(0, 8) }}</button
+                >。
                 <span v-if="job.resumed_rounds">沿用前 {{ job.resumed_rounds }} 轮修改。</span>
                 耗时与调用量只统计本次续跑。
               </p>
               <div v-if="remaining.length" class="review-line">
                 <strong>{{ remaining.length }} 个用例未通过</strong>
                 <span v-if="job.request?.auto_repair === false">已关闭自动修复，保留原代码。</span>
-                <span v-else-if="remaining.every((r: AnyData) => r.phase === '独立复检')">独立复检发现了新反例。</span>
+                <span v-else-if="remaining.every((r: AnyData) => r.phase === '独立复检')"
+                  >独立复检发现了新反例。</span
+                >
                 <span v-else-if="metrics.repair_rounds">已尝试修复 {{ metrics.repair_rounds }} 轮。</span>
-                <button class="text-link" @click="showRemaining">查看失败用例 <ArrowUpRight :size="14" /></button>
+                <button class="text-link" @click="showTests('remaining')">
+                  查看失败用例 <ArrowUpRight :size="14" />
+                </button>
               </div>
-              <TestTimeline :key="job.id" :rows="job.tests" @inspect="inspect" />
+              <TestTimeline
+                :key="job.id"
+                :rows="job.tests"
+                :active="activeTest"
+                @inspect="inspect"
+                @stage="showStage"
+              />
               <div class="result-layout" :class="{ inProgress: running }">
                 <section class="result-panel panel">
                   <div class="result-tabs" role="tablist" aria-label="验证结果">
@@ -1214,55 +1281,24 @@ onUnmounted(() => {
                     aria-labelledby="tab-overview"
                     class="overview-content"
                   >
-                    <RelationPanel v-if="overviewRelation && job.relation_count" :key="job.id" :job="job" />
-                    <template v-if="failed"
-                      ><div class="evidence-heading">
-                        <div>
-                          <h2>{{ evidenceTitle }}</h2>
-                        </div>
-                        <button class="text-link" @click="inspect(failed)">
-                          查看详情 <ArrowUpRight :size="14" />
-                        </button>
-                      </div>
-                      <div class="failure-grid">
-                        <div class="failure-input">
-                          <small
-                            >{{ failed.category
-                            }}<template v-if="failed.phase && failed.phase !== failed.category">
-                              · {{ failed.phase }}</template
-                            ></small
-                          >
-                          <pre>{{ failed.input.trim() || '（空字符串）' }}</pre>
-                          <span>{{ failed.round ? '第 ' + failed.round + ' 轮修复后' : '首轮' }}</span>
-                        </div>
-                        <div class="output-stack" :class="{ conflict: failed.expected != null }">
-                          <div>
-                            <span>待检程序</span
-                            ><strong :class="{ 'text-coral': failed.candidate.status !== 'ok' }">{{
-                              failed.candidate.status === 'ok'
-                                ? failed.candidate.stdout.trim() || '无输出'
-                                : failed.candidate.status
-                            }}</strong>
-                          </div>
-                          <div>
-                            <span>参考程序</span
-                            ><strong :class="{ 'text-coral': failed.reference.status !== 'ok' }">{{
-                              failed.reference.status === 'ok'
-                                ? failed.reference.stdout.trim() || '无输出'
-                                : failed.reference.status
-                            }}</strong>
-                          </div>
-                          <div v-if="failed.expected">
-                            <span>题面期望</span><strong>{{ failed.expected }}</strong>
-                          </div>
-                        </div>
-                      </div>
+                    <RelationPanel
+                      :preferred="preferredExample"
+                      v-if="overviewRelation && job.relation_count"
+                      :key="job.id"
+                      :job="job"
+                    />
+                    <RunProgress v-if="running" :job="job" :compact="!!failed" />
+                    <template v-if="failed">
+                      <CaseEvidence :row="failed" :job="job" :title="evidenceTitle" @inspect="inspect" />
                       <div v-if="job.diagnosis && failed.phase !== '独立复检'" class="diagnosis-card">
                         <div>
-                          <small v-if="job.provider === 'live'">诊断结果</small>
+                          <small>错误诊断</small>
                           <h3>{{ job.diagnosis.summary }}</h3>
-                          <p v-if="job.provider === 'live'">{{ job.diagnosis.evidence }}</p>
-                          <button v-if="lastRepair" class="text-link" @click="repairIndex = -1; tab = 'diff'">
+                          <details v-if="job.provider === 'live' && job.diagnosis.evidence">
+                            <summary>诊断依据</summary>
+                            <p>{{ job.diagnosis.evidence }}</p>
+                          </details>
+                          <button v-if="job.repairs.length" class="text-link" @click="showLastRepair">
                             查看代码改动 <ArrowUpRight :size="14" />
                           </button>
                         </div>
@@ -1286,9 +1322,8 @@ onUnmounted(() => {
                                     ) + '%',
                                 }"
                               ></span>
-                              <strong>{{ s.size }}</strong><small>{{
-                                i ? '第 ' + i + ' 步' : '原输入'
-                              }}</small>
+                              <strong>{{ s.size }}</strong
+                              ><small>{{ i ? '第 ' + i + ' 步' : '原输入' }}</small>
                             </button>
                           </template>
                         </div>
@@ -1298,12 +1333,9 @@ onUnmounted(() => {
                         </div>
                       </div>
                     </template>
-                    <div v-else class="verification-empty">
-                      <div class="orbit-icon">
-                        <LoaderCircle v-if="running" class="spin" :size="34" /><ShieldCheck
-                          v-else
-                          :size="36"
-                        />
+                    <div v-else-if="!running" class="verification-empty">
+                      <div class="orbit-icon" :class="job.status">
+                        <ShieldCheck v-if="job.status === 'passed'" :size="36" /><CircleAlert v-else :size="36" />
                       </div>
                       <h2>{{ noEvidenceTitle }}</h2>
                       <div class="testing-tiles">
@@ -1314,12 +1346,16 @@ onUnmounted(() => {
                       </div>
                     </div>
                     <RelationPanel
+                      :preferred="preferredExample"
                       v-if="!overviewRelation && job.relation_count != null"
                       :key="job.id"
                       :job="job"
                     />
-                    <PerformancePanel v-if="metrics.performance" :result="metrics.performance" />
-                    <p v-else-if="job.request?.performance && job.status === 'needs_review'" class="muted-note">
+                    <PerformancePanel v-if="metrics.performance" :result="metrics.performance" :tests="job.tests" />
+                    <p
+                      v-else-if="job.request?.performance && job.status === 'needs_review'"
+                      class="muted-note"
+                    >
                       正确性测试尚未通过，已跳过规模测试。
                     </p>
                     <p v-if="job.status === 'needs_review' && !unresolved" class="muted-note">
@@ -1327,9 +1363,16 @@ onUnmounted(() => {
                     </p>
                     <details v-if="job.problem" class="run-details">
                       <summary>题面和运行详情</summary>
-                      <p v-if="job.model_roles">
-                        初始代码 {{ job.request?.candidate?.trim() ? '输入的已有程序' : job.model_roles.solver }} · 参考解 {{ job.model_roles.reference }} ·
-                        诊断 {{ job.model_roles.critic }} · 修复 {{ job.model_roles.repair }}
+                      <p>
+                        任务 <span class="mono">#{{ job.id.slice(0, 8) }}</span> · 随机种子
+                        {{ job.seed ?? '—'
+                        }}<template v-if="job.repairs.length"> · {{ job.repairs.length }} 轮修复</template>
+                      </p>
+                      <p v-if="job.provider === 'live' && job.model_roles">
+                        初始代码
+                        {{ job.request?.candidate?.trim() ? '输入的已有程序' : job.model_roles.solver }} ·
+                        参考解 {{ job.model_roles.reference }} · 诊断 {{ job.model_roles.critic }} · 修复
+                        {{ job.model_roles.repair }}
                       </p>
                       <p>{{ job.problem.statement }}</p>
                       <p>
@@ -1344,17 +1387,18 @@ onUnmounted(() => {
                         测试计划 · {{ job.plan.rationale }}
                       </p>
                       <p v-if="job.provider === 'live' && metrics.llm">
-                        验证阶段调用 {{ metrics.llm.calls }} 次模型，{{
-                          metrics.llm.reported_calls
-                        }}
+                        验证阶段调用 {{ metrics.llm.calls }} 次模型，{{ metrics.llm.reported_calls }}
                         次返回用量，共报告
                         {{ metrics.llm.input_tokens + metrics.llm.output_tokens }} tokens。
                       </p>
                       <p v-if="job.provider === 'live' && metrics.validation_seconds != null">
-                        {{ job.resumed_from ? '继续运行后' : '题面确认后' }}，正确性验证共 {{ metrics.validation_seconds }} 秒，其中模型请求
+                        {{ job.resumed_from ? '继续运行后' : '题面确认后' }}，正确性验证共
+                        {{ metrics.validation_seconds }} 秒，其中模型请求
                         {{ Number(metrics.llm.seconds).toFixed(2) }} 秒，Docker 批次
                         {{ metrics.batch_seconds }} 秒（含子进程 {{ metrics.process_seconds }} 秒）。
-                        <template v-if="metrics.performance_seconds != null">另用 {{ metrics.performance_seconds }} 秒完成规模测试。</template>
+                        <template v-if="metrics.performance_seconds != null"
+                          >另用 {{ metrics.performance_seconds }} 秒完成规模测试。</template
+                        >
                       </p>
                     </details>
                   </div>
@@ -1365,7 +1409,7 @@ onUnmounted(() => {
                     aria-labelledby="tab-code"
                     class="code-content"
                   >
-                    <div class="segmented compact">
+                    <div class="segmented code-switch">
                       <button
                         :class="{ active: codeTab === 'candidate' }"
                         :aria-pressed="codeTab === 'candidate'"
@@ -1386,7 +1430,13 @@ onUnmounted(() => {
                         原始版本
                       </button>
                     </div>
-                    <CodeBlock v-if="job[codeTab] || running" :key="codeTab" :code="job[codeTab]" :label="codeTab + '.py'" />
+                    <StatementReference :statement="job.problem?.statement" />
+                    <CodeBlock
+                      v-if="job[codeTab] || running"
+                      :key="codeTab"
+                      :code="job[codeTab]"
+                      :label="codeTab + '.py'"
+                    />
                     <p v-else class="empty-text">任务已结束，没有生成这份代码。</p>
                   </div>
                   <div
@@ -1417,8 +1467,20 @@ onUnmounted(() => {
                       </div>
                     </div>
                     <div class="filter-chips" role="group" aria-label="用例筛选">
-                      <button v-if="remaining.length" :class="{ active: testFilter === 'remaining' }"
-                        :aria-pressed="testFilter === 'remaining'" @click="testFilter = 'remaining'">
+                      <button
+                        v-if="testFilter === 'stage' && timelineFilter"
+                        class="active stage-filter"
+                        @click="testFilter = 'all'"
+                      >
+                        {{ timelineFilter.label }}{{ timelineFilter.failedOnly ? ' · 未通过' : '' }}
+                        <X :size="13" /><span class="visually-hidden">清除筛选</span>
+                      </button>
+                      <button
+                        v-if="remaining.length"
+                        :class="{ active: testFilter === 'remaining' }"
+                        :aria-pressed="testFilter === 'remaining'"
+                        @click="testFilter = 'remaining'"
+                      >
                         仍未通过 · {{ remaining.length }}
                       </button>
                       <button
@@ -1459,8 +1521,9 @@ onUnmounted(() => {
                               >
                             </td>
                             <td>{{ r.category }}</td>
-                            <td>{{ r.phase === '独立复检' ? r.phase : r.round ? '第 ' + r.round + ' 轮修复后' : '首轮测试' }}</td>
+                            <td>{{ testStage(r) }}</td>
                             <td class="mono output-cell">
+                              <span class="output-caption" aria-hidden="true">待检 / 参考</span>
                               {{
                                 r.candidate.status === 'ok' ? r.candidate.stdout.trim() : r.candidate.status
                               }}
@@ -1505,6 +1568,7 @@ onUnmounted(() => {
                       <p v-if="lastRepair.diagnosis" class="muted-note">
                         修改原因 · {{ lastRepair.diagnosis.summary }}
                       </p>
+                      <StatementReference :statement="job.problem?.statement" />
                       <CodeBlock
                         :code="lastRepair.diff || '# 本轮代码没有变化'"
                         label="before.py → after.py"
@@ -1518,7 +1582,13 @@ onUnmounted(() => {
                   </div>
                 </section>
                 <aside class="run-side">
-                  <AgentFlow :key="job.id" :job="job" @progress="logLimit = $event" />
+                  <AgentFlow
+                    :key="job.id"
+                    :job="job"
+                    @progress="logLimit = $event"
+                    @logs="showLogs"
+                    @navigate="openAgentResult"
+                  />
                   <section class="panel log-panel">
                     <h2>
                       <span
@@ -1531,7 +1601,7 @@ onUnmounted(() => {
                         </option>
                       </select>
                     </h2>
-                    <div class="event-list">
+                    <div class="event-list" ref="logList" tabindex="0" role="region" aria-label="运行日志">
                       <div
                         v-for="event in reversedEvents"
                         :key="event.id"
@@ -1559,245 +1629,77 @@ onUnmounted(() => {
             </template>
           </template>
 
-          <template v-if="page === 'history'"
-            ><div class="page-heading">
-              <div>
-                <div class="eyebrow"><i></i>EXECUTION ARCHIVE</div>
-                <h1>运行记录</h1>
-                <p class="page-sub">每次验证的题目、策略与复检结果，点击任意一行可回到该次运行。</p>
-              </div>
-              <button class="secondary-button" @click="refreshHistory"><RefreshCw :size="16" />刷新</button>
-            </div>
-            <div v-if="history.length" class="history-stats">
-              <div class="stat-tile">
-                <div>
-                  <small>近期任务（最多 50 条）</small>
-                  <strong>{{ history.length }}</strong>
-                </div>
-                <span class="stat-icon"><History :size="19" /></span>
-              </div>
-              <div class="stat-tile">
-                <div>
-                  <small>已完成任务通过率</small>
-                  <strong>{{ historyPassRate }}</strong>
-                </div>
-                <span class="stat-icon"><ShieldCheck :size="19" /></span>
-              </div>
-              <div class="stat-tile">
-                <div>
-                  <small>真实模型运行</small>
-                  <strong>{{ historyLiveCount }}</strong>
-                </div>
-                <span class="stat-icon"><Activity :size="19" /></span>
-              </div>
-            </div>
-            <section class="panel history-panel">
-              <div v-if="!history.length" class="verification-empty">
-                <History :size="36" />
-                <h2>还没有运行记录</h2>
-                <button class="primary-button" @click="newTask()">创建任务<ArrowRight :size="16" /></button>
-              </div>
-              <template v-else>
-                <div class="history-filters">
-                  <div class="search-box">
-                    <Search :size="16" />
-                    <input
-                      v-model="historyQuery"
-                      type="search"
-                      placeholder="搜索题目或任务编号"
-                      aria-label="搜索运行记录"
-                    />
-                  </div>
-                  <select v-model="historyStatus" aria-label="按状态筛选">
-                    <option value="all">全部状态</option>
-                    <option value="passed">测试通过</option>
-                    <option v-for="status in ['needs_review', 'running', 'queued', 'error', 'interrupted']"
-                      :key="status" :value="status">{{ stateText(status) }}</option>
-                  </select>
-                  <select v-model="historyProvider" aria-label="按来源筛选">
-                    <option value="all">全部来源</option>
-                    <option value="demo">内置演示</option>
-                    <option value="live">真实模型</option>
-                  </select>
-                  <span class="history-count">{{ historyFiltered.length }} / {{ history.length }} 条</span>
-                </div>
-                <table v-if="historyFiltered.length">
-                  <thead>
-                    <tr>
-                      <th scope="col">题目 / 时间</th>
-                      <th scope="col">来源 / 策略</th>
-                      <th scope="col">状态</th>
-                      <th scope="col">独立复检</th>
-                      <th scope="col">耗时</th>
-                      <th scope="col"><span class="visually-hidden">打开</span></th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    <tr
-                      v-for="r in historyFiltered"
-                      :key="r.id"
-                      tabindex="0"
-                      @click="openJob(r.id)"
-                      @keydown.enter.prevent="openJob(r.id)"
-                      @keydown.space.prevent="openJob(r.id)"
-                    >
-                      <td>
-                        <strong>{{ r.title }}</strong><small class="history-time"
-                          >{{ timeText(r.created_at) }} · #{{ r.id.slice(0, 8) }}</small
-                        >
-                      </td>
-                      <td>
-                        {{ modelLabel(r)
-                        }}<small class="history-time">{{
-                          (
-                            {
-                              shrink: '对拍并缩减反例',
-                              dual: '双解对拍',
-                              single: '单 Agent 自查',
-                            } as AnyData
-                          )[r.strategy]
-                        }}</small>
-                      </td>
-                      <td>
-                        <span class="small-tag" :class="r.status === 'passed' ? '' : 'neutral'">{{
-                          stateText(r.status)
-                        }}</span>
-                      </td>
-                      <td class="mono">
-                        {{ r.metrics?.holdout_passed ?? '—' }} / {{ r.metrics?.holdout_total ?? '—' }}
-                      </td>
-                      <td>{{ r.metrics?.seconds ?? '—' }} s</td>
-                      <td><ArrowUpRight :size="17" /></td>
-                    </tr>
-                  </tbody>
-                </table>
-                <p v-else class="empty-text">没有匹配的运行记录</p>
-              </template>
-            </section>
-          </template>
-
-          <template v-if="page === 'guide'"
-            ><div class="page-heading">
-              <div>
-                <div class="eyebrow"><i></i>SYSTEM OVERVIEW</div>
-                <h1>使用说明</h1>
-                <p class="page-sub">这个工具怎么找出代码里的错误，以及它能测哪些题。</p>
-              </div>
-            </div>
-            <div class="guide-grid">
-              <section class="panel guide-card">
-                <span class="mode-icon mint"><GitBranch :size="24" /></span>
-                <h2>怎么找出代码里的错误？</h2>
-                <h3>对拍</h3>
-                <p>用同一组数据分别跑待检程序和参考解，比较输出。遇到题目样例，还会核对给出的答案。</p>
-                <h3>变形测试</h3>
-                <p>
-                  例如求最大连续子数组和，把数组反过来，答案应该一样。即使两份代码碰巧算出同一个错答案，这一步也有机会发现问题。
-                </p>
-                <h3>缩减反例</h3>
-                <p>
-                  如果两份代码的答案不同，就试着删掉几个元素，或者把数字改小，直到找到更容易看懂的例子。
-                </p>
-                <h3>修复和复检</h3>
-                <p>每次修改后重跑原来的用例。最后再换一批新数据，单独记录成绩。</p>
-              </section>
-              <section class="panel guide-card">
-                <span class="mode-icon lilac"><ShieldCheck :size="24" /></span>
-                <h2>能测哪些题？</h2>
-                <h3>输入和输出</h3>
-                <p>
-                  支持整数数组、带参数 K 的整数数组和字符串。Python 程序从标准输入读数据，输出一个整数。
-                </p>
-                <h3>内置演示</h3>
-                <p>三道示例题用的是预先写好的程序和修复版本。测试在本地运行，不调用模型。</p>
-                <h3>学校模型</h3>
-                <p>可以生成新题，也可以检查你粘贴的题面和代码。程序在 Docker 中运行。</p>
-                <h3>测试结果</h3>
-                <p>参考解只跑小规模输入。打开“规模测试”后，正确性测试通过的待检程序还会跑到题目规定的最大规模。</p>
-              </section>
-            </div>
-            <div class="guide-cta">
-              <div>
-                <h3>直接体验双解同源故障挑战</h3>
-                <p>一键启动“配对题双解共同丢失负号”示例，观察变形测试如何发现普通对拍遗漏的漏洞。</p>
-              </div>
-              <button class="primary-button" :disabled="busy" @click="sharedChallenge">
-                <Play :size="16" />运行变形测试示例<ArrowRight :size="16" />
-              </button>
-            </div></template
-          >
+          <KeepAlive>
+            <RunHistory
+              v-if="page === 'history'"
+              :history="history"
+              :pending="pending"
+              :time-text="timeText"
+              :state-text="stateText"
+              :model-label="modelLabel"
+              @open="openJob"
+              @refresh="refreshHistory"
+              @create="newTask()"
+            />
+          </KeepAlive>
+          <GuidePage
+            v-if="page === 'guide'"
+            :busy="busy"
+            @challenge="runExample()"
+            @settings="settings = true"
+            @experiments="page = 'experiments'"
+            @create="openFromGuide"
+          />
         </template>
       </main>
     </div>
 
-    <div v-if="settings" class="modal-backdrop" @click.self="settings = false">
-      <section class="modal" role="dialog" aria-modal="true" aria-labelledby="settings-title">
-        <div class="section-title">
-          <span id="settings-title"><Settings2 :size="19" />环境配置</span
-          ><button class="icon-button" data-autofocus @click="settings = false" aria-label="关闭配置">
-            <X :size="20" />
-          </button>
+    <EnvironmentPanel
+      v-if="settings"
+      :health="health"
+      :checking="checking"
+      @close="settings = false"
+      @refresh="refreshHealth"
+    />
+    <AppDialog
+      v-if="selectedTest"
+      wide
+      :title="'测试用例 · ' + selectedTest.category"
+      close-label="关闭详情"
+      @close="selectedTest = null"
+    >
+      <div class="test-meta">
+        <strong>{{ testStage(selectedTest) }}</strong>
+        <span :class="{ passed: selectedTest.passed }">
+          <CircleCheck v-if="selectedTest.passed" :size="15" /><CircleAlert v-else :size="15" />
+          {{ selectedTest.passed ? '通过' : '未通过' }}
+        </span>
+      </div>
+      <RelationProof v-if="selectedTest.relation" :row="selectedTest" />
+      <label class="field-label">{{ selectedTest.relation ? '变形输入' : '输入' }}</label>
+      <pre class="config-code">{{ selectedTest.input }}</pre>
+      <div class="two-fields">
+        <div>
+          <label class="field-label">待检程序 · {{ resultLabel(selectedTest.candidate) }}</label>
+          <pre class="config-code">{{
+            (selectedTest.candidate.stdout + ' ' + selectedTest.candidate.stderr).trim() || '(无输出)'
+          }}</pre>
+          <small>{{ selectedTest.candidate.ms }} ms</small>
         </div>
-        <div class="modal-body">
-          <div class="config-status">
-            <span>学校模型</span
-            ><span class="small-tag" :class="{ neutral: !health.model_configured }">{{
-              health.model_configured ? '已配置' : '待配置'
-            }}</span>
-          </div>
-          <p>在项目根目录将 <code>.env.example</code> 复制为 <code>.env</code>，填写模型信息后重启服务。</p>
-          <pre class="config-code">
-LLM_BASE_URL=模型服务的接口地址
-LLM_API_KEY=你的密钥
-LLM_MODEL_ID=平台提供的模型名称</pre>
-          <div class="config-status">
-            <span>Docker 隔离执行</span
-            ><span class="small-tag" :class="{ neutral: !health.docker?.ready }">{{
-              health.docker?.message || '检查中'
-            }}</span>
-          </div>
-          <p>启动 Docker Desktop 的 Linux 引擎，并准备执行镜像：</p>
-          <pre class="config-code">docker pull python:3.13-slim</pre>
-          <button class="secondary-button full" @click="refreshHealth">
-            <RefreshCw :size="16" />重新检查环境
-          </button>
+        <div>
+          <label class="field-label">参考程序 · {{ resultLabel(selectedTest.reference) }}</label>
+          <pre class="config-code">{{
+            (selectedTest.reference.stdout + ' ' + selectedTest.reference.stderr).trim() || '(无输出)'
+          }}</pre>
+          <small>{{ selectedTest.reference.ms }} ms</small>
         </div>
-      </section>
-    </div>
-    <div v-if="selectedTest" class="modal-backdrop" @click.self="selectedTest = null">
-      <section class="modal wide" role="dialog" aria-modal="true" aria-labelledby="test-modal-title">
-        <div class="section-title">
-          <span id="test-modal-title">测试用例 · {{ selectedTest.category }}</span
-          ><button class="icon-button" data-autofocus @click="selectedTest = null" aria-label="关闭详情">
-            <X :size="20" />
-          </button>
-        </div>
-        <div class="modal-body">
-          <RelationProof v-if="selectedTest.relation" :row="selectedTest" />
-          <label class="field-label">{{ selectedTest.relation ? '变形输入' : '输入' }}</label>
-          <pre class="config-code">{{ selectedTest.input }}</pre>
-          <div class="two-fields">
-            <div>
-              <label class="field-label">待检程序 · {{ selectedTest.candidate.status }}</label>
-              <pre class="config-code">{{
-                (selectedTest.candidate.stdout + ' ' + selectedTest.candidate.stderr).trim() || '(无输出)'
-              }}</pre>
-              <small>{{ selectedTest.candidate.ms }} ms</small>
-            </div>
-            <div>
-              <label class="field-label">参考程序 · {{ selectedTest.reference.status }}</label>
-              <pre class="config-code">{{
-                (selectedTest.reference.stdout + ' ' + selectedTest.reference.stderr).trim() || '(无输出)'
-              }}</pre>
-              <small>{{ selectedTest.reference.ms }} ms</small>
-            </div>
-          </div>
-          <template v-if="selectedTest.expected"
-            ><label class="field-label">题面期望输出</label>
-            <pre class="config-code">{{ selectedTest.expected }}</pre>
-          </template>
-        </div>
-      </section>
-    </div>
+      </div>
+      <template v-if="selectedTest.expected != null"
+        ><label class="field-label"
+          >题面期望输出{{ String(selectedTest.expected) === noSolution ? ' · 无解' : '' }}</label
+        >
+        <pre class="config-code">{{ selectedTest.expected }}</pre>
+      </template>
+    </AppDialog>
   </div>
 </template>
